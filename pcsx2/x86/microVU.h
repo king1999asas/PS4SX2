@@ -6,6 +6,7 @@
  //#define mVUlogProg // Dumps MicroPrograms to \logs\*.html
 //#define mVUprofileProg // Shows opcode statistics in console
 
+#include <cstddef>
 #include <deque>
 #include <algorithm>
 #include <memory>
@@ -23,6 +24,7 @@
 #include "common/Perf.h"
 #if defined(PCSX2_PS4_VM_BOOT)
 #include "ps4/core/EEHotspotsPS4.h"
+#include "ps4/core/WorkerProfilePS4.h"
 #endif
 
 class microBlockManager;

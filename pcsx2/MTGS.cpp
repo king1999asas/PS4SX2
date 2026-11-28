@@ -1477,6 +1477,15 @@ void Gif_AddBlankGSPacket(u32 size, GIF_PATH path)
 
 void Gif_MTGS_Wait(bool isMTVU)
 {
+#if defined(PCSX2_PS4_VM_BOOT) && !defined(PCSX2_GS_MTGS_PROBE)
+	// (AI-assisted) Diagnostics: only the VU thread's PATH1 waits (EE waits are counted elsewhere).
+	if (isMTVU)
+	{
+		PS4_WORKER_SCOPE(VUPath1Wait);
+		MTGS::WaitGS(false, true, true);
+		return;
+	}
+#endif
 #if defined(PCSX2_GS_MTGS_PROBE)
 	pxAssertRel(!isMTVU, "MTVU is not available in the GIF diagnostic");
 	MTGS::WaitGS(false);

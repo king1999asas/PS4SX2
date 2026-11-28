@@ -6,6 +6,7 @@
 #include "common/Timer.h"
 #include <atomic>
 #include <cstdint>
+#include <iterator>
 
 extern void ProbeLog(const char*, ...);
 
@@ -13,7 +14,9 @@ namespace PS4WorkerProfile
 {
 	// EEIOP and EESPU2 are produced by the EE thread (IOP slices and SPU2 mixing;
 	// SPU2 mixing called from IOP code is also inside the IOP slice time).
-	enum Kind { VUExecute, VUUnpack, VUIdle, GSWaitVU, GSTransfer, EEIOP, EESPU2, Count };
+	// VUXGKick: a VU1 program's XGKICK handing its GS packet over (inside VUExecute). VUPath1Wait: the VU
+	// thread waiting for the GS thread to free PATH1 buffer room, inside an XGKICK.
+	enum Kind { VUExecute, VUUnpack, VUIdle, GSWaitVU, GSTransfer, EEIOP, EESPU2, VUXGKick, VUPath1Wait, Count };
 	inline std::atomic<bool> enabled{false};
 	struct Counter
 	{
@@ -36,8 +39,8 @@ namespace PS4WorkerProfile
 			auto& c = counters[kind];
 			++c.calls;
 			c.random = c.random * 1664525U + 1013904223U;
-			if ((c.random >> 22) != 0) // 1/1024; no clock/syscall on unsampled work.
-				return;
+			if (kind != VUPath1Wait && (c.random >> 22) != 0) // 1/1024; no clock/syscall on unsampled work.
+				return; // (PATH1 waits are rare and long: every one is timed.)
 			m_counter = &c;
 			m_start = Common::Timer::GetCurrentValue();
 		}
@@ -60,7 +63,8 @@ namespace PS4WorkerProfile
 		if (!enabled.load(std::memory_order_relaxed))
 			return;
 		constexpr const char* names[] = {"vu_execute", "vu_unpack", "vu_wait_work", "gs_wait_vu", "gs_gif_transfer",
-			"ee_iop_slice", "ee_spu2_mix"};
+			"ee_iop_slice", "ee_spu2_mix", "vu_xgkick", "vu_path1_wait"};
+		static_assert(std::size(names) == Count);
 		for (unsigned i = 0; i < Count; ++i)
 		{
 			auto& c = counters[i];
@@ -69,12 +73,13 @@ namespace PS4WorkerProfile
 			const auto calls = c.published_calls.load(std::memory_order_relaxed);
 			// Independent atomic totals can straddle a sample: these are approximate
 			// wall-time estimates, never CPU percentages. Needs proper console testing.
+			const unsigned ratio = i == VUPath1Wait ? 1u : 1024u;
 			if (seconds > 0.0 && samples > c.last_samples)
-				ProbeLog("Worker profile: scope=%s interval_s=%.3f calls_approx=%llu samples=%llu sample_ratio=1/1024 sampled_wall_ms=%.3f estimated_wall_ms_per_second=%.2f includes_wait_and_preemption=yes\n",
+				ProbeLog("Worker profile: scope=%s interval_s=%.3f calls_approx=%llu samples=%llu sample_ratio=1/%u sampled_wall_ms=%.3f estimated_wall_ms_per_second=%.2f includes_wait_and_preemption=yes\n",
 					names[i], seconds, static_cast<unsigned long long>(calls - c.last_calls),
-					static_cast<unsigned long long>(samples - c.last_samples),
+					static_cast<unsigned long long>(samples - c.last_samples), ratio,
 					Common::Timer::ConvertValueToMilliseconds(elapsed - c.last_elapsed),
-					Common::Timer::ConvertValueToMilliseconds(elapsed - c.last_elapsed) * 1024.0 / seconds);
+					Common::Timer::ConvertValueToMilliseconds(elapsed - c.last_elapsed) * ratio / seconds);
 			c.last_calls = calls;
 			c.last_samples = samples;
 			c.last_elapsed = elapsed;

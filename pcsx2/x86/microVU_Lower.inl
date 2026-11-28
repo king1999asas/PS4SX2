@@ -1736,6 +1736,9 @@ mVUop(mVU_XITOP)
 
 void mVU_XGKICK_(u32 addr)
 {
+#if defined(PCSX2_PS4_VM_BOOT)
+	PS4_WORKER_SCOPE(VUXGKick); // (AI-assisted) diagnostics: how much of VU1's time the GS hand-over takes
+#endif
 	addr = (addr & 0x3ff) * 16;
 	u32 diff = 0x4000 - addr;
 	u32 size = gifUnit.GetGSPacketSize(GIF_PATH_1, vuRegs[1].Mem, addr, ~0u, true);

@@ -2792,6 +2792,11 @@ static inline void OrbisDrawProfRead()
 	{
 		s_orbis_drawprof_read = true;
 		s_orbis_drawprof = OrbisFlag("drawprof");
+#if defined(PCSX2_PS4_VM_BOOT)
+		// (AI-assisted) PS4: OrbisFlag reads no flag files here, so the PS5 port's per-draw breakdown
+		// ([drawsec]/[drawgap] in stdout every 20,000 draws) comes with the GS profile (full diagnostics).
+		s_orbis_drawprof = s_orbis_drawprof || PS4GSProfile::enabled;
+#endif
 		s_orbis_decal_modulate = OrbisFlag("decal_modulate"); // vk-285-118
 	}
 }

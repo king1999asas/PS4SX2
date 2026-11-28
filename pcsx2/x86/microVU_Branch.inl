@@ -320,6 +320,40 @@ void normJumpCompile(mV, microFlagCycles& mFC, bool isEvilJump)
 		xJMP(mVU.exitFunct);
 	}
 
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) PS4: the jump cache hit that mVUcompileJIT starts with, done in the generated
+	// code. Bee Movie's city runs ~860,000 JR/JALR a second on VU1, nearly all of them cache hits,
+	// and each paid for a call into C. Same test as mVUcompileJIT: the cached entry is valid while
+	// its program is still the one quick[] holds for that PC. The registers were already flushed
+	// above and xmmPQ is untouched without the call, so the target block starts as after it.
+	// The VU1 microcode profile (diagnostics) counts segments in mVUcompileJIT, so while it is on
+	// every jump still takes the call. Needs proper testing.
+	// xForwardJump emits its jump where it is declared, so each one is declared at its place.
+	if (doJumpCaching && !doJumpAsSameProgram && !(mVUup.eBit && isEvilJump))
+	{
+		static_assert(sizeof(microJumpCache) == 16 && sizeof(microProgramQuick) == 16);
+		static_assert(offsetof(microJumpCache, x86ptrStart) == 8 && offsetof(microProgramQuick, prog) == 8);
+		xCMP(ptr8[&mVU.orbisVU1MicroProfileEnabled], 0);
+		xForwardJNZ32 slow_profile;
+		xMOV(ptr32[&mVU.regs().start_pc], arg1regd); // as mVUcompileJIT does before its lookup
+		xMOV(gprT1, arg1regd);
+		xSHR(gprT1, 3);
+		xSHL(gprT1q, 4); // startPC / 8 entries of 16 bytes, in both tables
+		xLoadFarAddr(gprT2q, mVUpBlock->jumpCache);
+		xADD(gprT2q, gprT1q); // &jumpCache[startPC / 8]
+		xMOV(rdx, ptr64[gprT2q]); // its prog
+		xTEST(rdx, rdx);
+		xForwardJZ32 slow_empty;
+		xLoadFarAddr(r8, &mVU.prog.quick[0].prog);
+		xCMP(rdx, ptr64[r8 + gprT1q]); // quick[startPC / 8].prog
+		xForwardJNE32 slow_other;
+		xJMP(ptrNative[gprT2q + 8]); // its x86ptrStart
+		slow_profile.SetTarget();
+		slow_empty.SetTarget();
+		slow_other.SetTarget();
+	}
+#endif
+
 	if (!mVU.index)
 		xFastCall((void*)(void (*)())mVUcompileJIT<0>, arg1reg, arg2reg); //(u32 startPC, uptr pState)
 	else
