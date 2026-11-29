@@ -1378,6 +1378,8 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 	// Region textures might be placed in a different page, so check that first.
 	const u32 lookup_page = TEX0.TBP0 >> 5;
 	const bool is_fixed_tex0 = region.IsFixedTEX0(1 << TEX0.TW, 1 << TEX0.TH);
+	{
+	PS4_GS_SCOPE(TCFindSource); // (AI-assisted) diagnostics: which part of a lookup costs
 	if (region.GetMinX() != 0 || region.GetMinY() != 0)
 	{
 		const GSOffset offset(psm_s.info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
@@ -1387,6 +1389,7 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 	}
 	if (!src)
 		src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, compare_lod, region, is_fixed_tex0, m_src.m_map[lookup_page], CLAMP, r);
+	}
 
 	if (src && src->m_from_target && GSConfig.UserHacks_TextureInsideRt >= GSTextureInRtMode::MergeTargets && GSLocalMemory::GetUnwrappedEndBlockAddress(TEX0.TBP0, TEX0.TBW, TEX0.PSM, r) > src->m_from_target->m_end_block)
 	{
@@ -1409,6 +1412,7 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 	if (!src && (GSConfig.UserHacks_CPUFBConversion || TEX0.PSM != PSMT4))
 #endif
 	{
+		PS4_GS_SCOPE(TCSearchTargets); // (AI-assisted) diagnostics
 		const u32 bp = TEX0.TBP0;
 		const u32 psm = TEX0.PSM;
 		const u32 bw = TEX0.TBW;
@@ -2248,12 +2252,16 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 			}
 		}
 
-		src = CreateSource(src_TEX0, TEXA, CLAMP, dst, x_offset, y_offset, lod, &rect, gpu_clut, region, target_bp_hit_outside_valid_area && TEX0.PSM != PSMT8);
+		{
+			PS4_GS_SCOPE(TCCreateSource); // (AI-assisted) diagnostics
+			src = CreateSource(src_TEX0, TEXA, CLAMP, dst, x_offset, y_offset, lod, &rect, gpu_clut, region, target_bp_hit_outside_valid_area && TEX0.PSM != PSMT8);
+		}
 		if (!src) [[unlikely]]
 			return nullptr;
 	}
 	else
 	{
+		PS4_GS_SCOPE(TCSourceHit); // (AI-assisted) diagnostics
 		GL_CACHE("TC: src hit: (0x%x, 0x%x, %s)",
 			TEX0.TBP0, psm_s.pal > 0 ? TEX0.CBP : 0,
 			GSUtil::GetPSMName(TEX0.PSM));

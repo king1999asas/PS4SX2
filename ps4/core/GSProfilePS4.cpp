@@ -17,7 +17,8 @@ void PS4GSProfile::LogInterval(double seconds)
 		g_perfmon.Get(GSPerfMon::Barriers), g_perfmon.Get(GSPerfMon::RenderPasses));
 	constexpr const char* names[] = {"reuse_fence", "explicit_wait", "fence_counter", "acquire",
 		"submit", "present", "idle", "pipeline", "shader", "hw_draw", "vk_render",
-		"texture_update", "readback", "sw_sprite", "flush_prim", "vertex_trace", "tc_lookup_source", "tc_lookup_target"};
+		"texture_update", "readback", "sw_sprite", "flush_prim", "vertex_trace", "tc_lookup_source", "tc_lookup_target",
+		"tc_find_source", "tc_search_targets", "tc_source_hit", "tc_create_source", "fence_wait_gpu", "frame_cleanup"};
 	static_assert(std::size(names) == Count);
 	for (unsigned i = 0; i < Count; i++)
 	{

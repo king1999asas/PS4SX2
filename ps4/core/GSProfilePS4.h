@@ -29,6 +29,12 @@ namespace PS4GSProfile
 		VertexTrace,   // GSVertexTrace::Update: the batch's bounds, colours and texture coordinates
 		TCLookupSource, // GSTextureCache::LookupSource: the texture a draw reads
 		TCLookupTarget, // GSTextureCache::LookupDrawTarget: the render target or depth buffer
+		TCFindSource,   // LookupSource: the search of the page's source list (FindSourceInMap)
+		TCSearchTargets, // LookupSource: no source cached, the search of render targets to read from
+		TCSourceHit,    // LookupSource: a cached source's refresh (target alpha, region, palette)
+		TCCreateSource, // LookupSource: a new source (CreateSource)
+		FenceWaitGPU,   // WaitForCommandBufferCompletion: vkWaitForFences only (every call timed)
+		FrameCleanup,   // CommandBufferCompleted: the finished frame's deferred frees and queries (every call)
 		Count
 	};
 	enum GIFKind
@@ -70,7 +76,7 @@ namespace PS4GSProfile
 				return;
 			auto& c = counters[kind];
 			++c.calls;
-			if (kind == HWDraw || kind == VKRender || kind == TextureUpdate || kind == SWSprite || kind >= FlushPrim)
+			if (kind == HWDraw || kind == VKRender || kind == TextureUpdate || kind == SWSprite || (kind >= FlushPrim && kind < FenceWaitGPU))
 			{
 				c.random = c.random * 1664525U + 1013904223U;
 				if ((c.random >> 26) != 0) // Time roughly 1/64 hot calls.

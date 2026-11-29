@@ -2296,7 +2296,11 @@ void OrbisVkGpuProfSecond()
 void GSDeviceVK::WaitForCommandBufferCompletion(u32 index)
 {
 	// Wait for this command buffer to be completed.
-	const VkResult res = vkWaitForFences(m_device, 1, &m_frame_resources[index].fence, VK_TRUE, UINT64_MAX);
+	VkResult res;
+	{
+		PS4_GS_SCOPE(FenceWaitGPU); // (AI-assisted) diagnostics: the GPU wait alone, without the cleanup after it
+		res = vkWaitForFences(m_device, 1, &m_frame_resources[index].fence, VK_TRUE, UINT64_MAX);
+	}
 	if (res != VK_SUCCESS)
 	{
 		LOG_VULKAN_ERROR(res, "vkWaitForFences failed: ");
@@ -2644,6 +2648,7 @@ void PS4GSPollDeferredFlip()
 
 void GSDeviceVK::CommandBufferCompleted(u32 index)
 {
+	PS4_GS_SCOPE(FrameCleanup); // (AI-assisted) diagnostics
 	FrameResources& resources = m_frame_resources[index];
 #ifdef ORBIS_VULKAN
 	OrbisGpCollect(index); // vk-285-94
