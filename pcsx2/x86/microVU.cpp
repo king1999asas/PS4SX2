@@ -46,11 +46,17 @@ void mVUreset(microVU& mVU, bool resetReserve)
 	{
 		DevCon.Warning("mVU Reset");
 		// If MTVU is toggled on during gameplay we need to flush the running VU1 program, else it gets in a mess
-		if (VU0.VI[REG_VPU_STAT].UL & 0x100)
+		// (AI-assisted) Not while a state loads (g_savestate_loading, SaveState.cpp): the registers and VPU_STAT
+		// may already be the loaded ones while the memory is not yet, and the state carries its own VPU_STAT.
+		extern bool g_savestate_loading;
+		if (!g_savestate_loading)
 		{
-			CpuVU1->Execute(vu1RunCycles);
+			if (VU0.VI[REG_VPU_STAT].UL & 0x100)
+			{
+				CpuVU1->Execute(vu1RunCycles);
+			}
+			VU0.VI[REG_VPU_STAT].UL &= ~0x100;
 		}
-		VU0.VI[REG_VPU_STAT].UL &= ~0x100;
 	}
 
 	xSetTextPtr(mVU.textPtr());

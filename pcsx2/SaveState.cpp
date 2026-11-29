@@ -50,6 +50,12 @@ using namespace R5900;
 
 static tlbs s_tlb_backup[std::size(tlb)];
 
+// (AI-assisted) True while a state is being loaded (PreLoadPrep to PostLoadPrep, EE thread only). mVUreset
+// (x86/microVU.cpp) then skips running a VU1 program it would flush before resetting: a reset in the
+// middle of a load (a game change found while loading reapplies the settings) ran it with the loaded
+// registers over the old memory and kept what it changed.
+bool g_savestate_loading = false;
+
 static void PreLoadPrep()
 {
 	// ensure everything is in sync before we start overwriting stuff.
@@ -68,6 +74,13 @@ static void PreLoadPrep()
 
 static void PostLoadPrep()
 {
+	// (AI-assisted) Everything is loaded: nothing for the VU thread is pending (mtvuFreeze waited),
+	// and no VU1 program may stay compiled from the micro memory before the VU1prog entry.
+	if (THREAD_VU1)
+	{
+		vu1Thread.WaitVU();
+		CpuVU1->Clear(0, 0x4000);
+	}
 	resetCache();
 //	WriteCP0Status(cpuRegs.CP0.n.Status.val);
 	for (int i = 0; i < 48; i++)
@@ -1189,6 +1202,11 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
 		return false;
 	}
 
+	struct LoadingFlag
+	{
+		LoadingFlag() { g_savestate_loading = true; }
+		~LoadingFlag() { g_savestate_loading = false; }
+	} loading_flag;
 	PreLoadPrep();
 
 	{

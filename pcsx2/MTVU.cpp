@@ -178,6 +178,13 @@ bool SaveStateBase::mtvuFreeze()
 		vu1Thread.WriteDataMem(0, VU1.Mem, 0x4000);
 		vu1Thread.WriteVIRegs(&VU1.VI[0]);
 		vu1Thread.WriteVFRegs(&VU1.VF[0]);
+		// (AI-assisted) Apply these now. The VU memory entries (VU1mem, VU1prog) load after the internal
+		// structures, straight into VU1.Mem and VU1.Micro, and this port's writes only mark a kick
+		// (OrbisDataKick, vk-285-90): the copies above, taken before those entries, were applied at the
+		// first VU1 program after the load and put the old micro and data memory back over the loaded
+		// ones (Bee Movie's quick load: new registers, old code and data, VU1 programs running 3 million
+		// cycles and GIF packets past VU memory). Upstream kicks at once and wins this race by timing.
+		vu1Thread.WaitVU();
 	}
 	for (size_t i = 0; i < 4; ++i)
 	{
