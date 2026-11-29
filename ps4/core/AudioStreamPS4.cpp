@@ -2,6 +2,7 @@
 // (AI-assisted) Native PS4 output for the existing PCSX2 SPU2 audio queue.
 #include "AudioStreamPS4.h"
 #include "ThreadAffinityPS4.h"
+#include "AudioLimiterPS4.h"
 #include "Host/AudioStream.h"
 #include "common/Error.h"
 #include "common/Threading.h"
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <mutex>
 #include <pthread.h>
+#include <unistd.h>
 #include <orbis/AudioOut.h>
 #include <orbis/Sysmodule.h>
 
@@ -29,6 +31,10 @@ namespace
 		std::atomic<u32> queue_min{0}, queue_max{0};
 		std::atomic<u32> peak_q15{0}, rms_q15{0};
 		std::atomic<u64> invalid_samples{0}, clipped_samples{0};
+		// (AI-assisted) The output limiter (AudioLimiterPS4.h): blocks it lowered, the lowest gain
+		// since the last report (in 1/1000 dB below 0), and samples still over full scale after it.
+		std::atomic<u64> limited_blocks{0}, hard_clipped{0};
+		std::atomic<u32> limit_min_gain_mdb{0};
 		std::atomic<int> port_result{0}, port_volume{0};
 		std::atomic<u32> port_output{0}, port_channels{0};
 		std::atomic<u64> port_flags{0};
@@ -91,6 +97,9 @@ namespace
 			s_output.rms_q15.store(0, std::memory_order_relaxed);
 			s_output.invalid_samples.store(0, std::memory_order_relaxed);
 			s_output.clipped_samples.store(0, std::memory_order_relaxed);
+			s_output.limited_blocks.store(0, std::memory_order_relaxed);
+			s_output.hard_clipped.store(0, std::memory_order_relaxed);
+			s_output.limit_min_gain_mdb.store(0, std::memory_order_relaxed);
 			s_output.port_result.store(0, std::memory_order_relaxed);
 			s_output.port_output.store(0, std::memory_order_relaxed);
 			s_output.port_channels.store(0, std::memory_order_relaxed);
@@ -238,7 +247,10 @@ namespace
 			Threading::SetNameOfCurrentThread("PS4 AudioOut");
 			PS4ThreadAffinity::PinCurrentThread("Audio", 5);
 			u64 buffers = 0, pcm_buffers = 0, input_short = 0, paused_buffers = 0;
-			u64 invalid_samples = 0, clipped_samples = 0;
+			u64 invalid_samples = 0, clipped_samples = 0, hard_clipped = 0;
+			// /data/PS4SX2/vm-audio-no-limiter: the old hard clamp only.
+			const bool use_limiter = access("/data/PS4SX2/vm-audio-no-limiter", F_OK) != 0;
+			PS4AudioLimiter::State limiter;
 			u64 refill_pending = 0;
 			u32 queue_min = UINT32_MAX, queue_max = 0;
 			u32 current_buffer = 0, window_frames = 0;
@@ -259,15 +271,23 @@ namespace
 					}
 				}
 				float peak = 0.0f;
+				// clipped_samples counts what reaches the output over full scale (the time-stretcher's
+				// overshoot); the limiter then lowers those blocks instead of clamping each sample.
+				for (u32 i = 0; i < GRAIN * 2; i++)
+				{
+					if (!std::isfinite(m_samples[i]))
+					{
+						invalid_samples++;
+						m_samples[i] = 0.0f;
+					}
+					clipped_samples += m_samples[i] < -1.0f || m_samples[i] > 1.0f;
+				}
+				if (use_limiter)
+					PS4AudioLimiter::Process(limiter, m_samples, GRAIN);
 				for (u32 i = 0; i < GRAIN * 2; i++)
 				{
 					float sample = m_samples[i];
-					if (!std::isfinite(sample))
-					{
-						invalid_samples++;
-						sample = 0.0f;
-					}
-					clipped_samples += sample < -1.0f || sample > 1.0f;
+					hard_clipped += sample < -1.0f || sample > 1.0f;
 					sample = std::clamp(sample, -1.0f, 1.0f);
 					// Scaling/clamping before conversion keeps both signed endpoints valid.
 					const s32 pcm = static_cast<s32>(sample * 32768.0f);
@@ -306,6 +326,11 @@ namespace
 						std::memory_order_relaxed);
 					s_output.invalid_samples.store(invalid_samples, std::memory_order_relaxed);
 					s_output.clipped_samples.store(clipped_samples, std::memory_order_relaxed);
+					s_output.hard_clipped.store(hard_clipped, std::memory_order_relaxed);
+					s_output.limited_blocks.store(limiter.limited_blocks, std::memory_order_relaxed);
+					s_output.limit_min_gain_mdb.store(static_cast<u32>(-20000.0f * std::log10(std::max(limiter.min_gain, 1e-4f))),
+						std::memory_order_relaxed);
+					limiter.min_gain = 1.0f;
 					RefreshPortState();
 					window_frames = 0;
 					window_peak = window_energy = 0.0f;
@@ -343,10 +368,14 @@ void PS4Audio::LogStatus()
 		s_output.queue_min.load(std::memory_order_relaxed), s_output.queue_max.load(std::memory_order_relaxed),
 		static_cast<unsigned long long>(s_output.refill_pending.load(std::memory_order_relaxed)));
 	ProbeLog("PS4 audio signal: peak_q15=%u rms_q15=%u invalid_samples=%llu clipped_samples=%llu "
+			 "limited_blocks=%llu limit_min_gain_db=-%.2f hard_clipped=%llu "
 			 "port_result=%#x output=%#x channels=%u volume_raw=%d flags=%#llx\n",
 		s_output.peak_q15.load(std::memory_order_relaxed), s_output.rms_q15.load(std::memory_order_relaxed),
 		static_cast<unsigned long long>(s_output.invalid_samples.load(std::memory_order_relaxed)),
 		static_cast<unsigned long long>(s_output.clipped_samples.load(std::memory_order_relaxed)),
+		static_cast<unsigned long long>(s_output.limited_blocks.load(std::memory_order_relaxed)),
+		s_output.limit_min_gain_mdb.load(std::memory_order_relaxed) / 1000.0,
+		static_cast<unsigned long long>(s_output.hard_clipped.load(std::memory_order_relaxed)),
 		s_output.port_result.load(std::memory_order_relaxed), s_output.port_output.load(std::memory_order_relaxed),
 		s_output.port_channels.load(std::memory_order_relaxed), s_output.port_volume.load(std::memory_order_relaxed),
 		static_cast<unsigned long long>(s_output.port_flags.load(std::memory_order_relaxed)));
