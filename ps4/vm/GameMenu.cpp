@@ -422,7 +422,7 @@ namespace PS4GameMenu
 				{"Normal", "Rápida"}, 2},
 			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PS4SX2.",
 				{"Alta", "Normal"}, 2},
-			{"Diagnóstico completo", "Activa perfiles EE/JIT, GS/GIF, VU1 e IPU y muestras FPS/tiempos cada segundo. Añade carga; las sesiones se guardan siempre.",
+			{"Diagnóstico completo", "Para pruebas: logs completos con perfiles y copia al USB (20 partidas). Añade carga. Con No: un log pequeño de las 10 últimas.",
 				{"No", "Sí"}, 2},
 		};
 		bool IsGlobalSetting(size_t id) { return id >= FirstGlobalSetting; }

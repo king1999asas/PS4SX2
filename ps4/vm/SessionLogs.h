@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0+
-// (AI-assisted) Keep every completed or interrupted session in an unbounded archive.
+// (AI-assisted) Keep the recent completed or interrupted sessions in a bounded archive: the last 10
+// (20 with Diagnóstico completo), oldest removed first.
 #pragma once
 
 #include "GamePlatform.h"
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -12,12 +14,73 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 namespace PS4SessionLogs
 {
 	constexpr const char* MarkerPath = "/data/PS4SX2/logs/session-platform.txt";
 	constexpr const char* LogsPath = "/data/PS4SX2/logs";
 	constexpr const char* SessionsPath = "/data/PS4SX2/logs/sessions";
+	constexpr size_t KeptSessions = 10;            // Diagnóstico completo: No (the default)
+	constexpr size_t KeptSessionsDiagnostics = 20; // Diagnóstico completo: Sí
+
+	// (AI-assisted) Ajustes > Diagnóstico completo (GameMenu.cpp sets these markers), or the verbose-log
+	// marker. Off by default: then logs stay small, only the last 10 sessions are kept and nothing is
+	// copied to a USB drive. Read on each call, so a change in Ajustes applies to the next session.
+	inline bool FullDiagnostics()
+	{
+		for (const char* marker : {"/data/PS4SX2/vm-ee-hotspots", "/data/PS4SX2/vm-profile-perf", "/data/PS4SX2/vm-profile-ee",
+				 "/data/PS4SX2/vm-profile-gs", "/data/PS4SX2/vm-profile-ipu", "/data/PS4SX2/vm-verbose-log"})
+		{
+			if (access(marker, F_OK) == 0)
+				return true;
+		}
+		return false;
+	}
+
+	// (AI-assisted) Deletes the oldest session directories (their names start with the date and time)
+	// beyond `keep`, never `current` (a full path). Session directories only hold files.
+	inline int PruneSessions(size_t keep, const char* current)
+	{
+		DIR* root = opendir(SessionsPath);
+		if (!root)
+			return 0;
+		const char* current_name = current ? std::strrchr(current, '/') : nullptr;
+		current_name = current_name ? current_name + 1 : "";
+		std::vector<std::string> names;
+		while (dirent* entry = readdir(root))
+		{
+			if (entry->d_name[0] == '.' || std::strcmp(entry->d_name, current_name) == 0)
+				continue;
+			const std::string path = std::string(SessionsPath) + "/" + entry->d_name;
+			struct stat st{};
+			if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+				names.emplace_back(entry->d_name);
+		}
+		closedir(root);
+		const size_t others = keep > 0 ? keep - 1 : 0; // the current session counts as one
+		if (names.size() <= others)
+			return 0;
+		std::sort(names.begin(), names.end());
+		int removed = 0;
+		for (size_t i = 0; i < names.size() - others; i++)
+		{
+			const std::string dir = std::string(SessionsPath) + "/" + names[i];
+			if (DIR* d = opendir(dir.c_str()))
+			{
+				while (dirent* entry = readdir(d))
+				{
+					if (entry->d_name[0] == '.' && (!entry->d_name[1] || (entry->d_name[1] == '.' && !entry->d_name[2])))
+						continue;
+					unlink((dir + "/" + entry->d_name).c_str());
+				}
+				closedir(d);
+			}
+			if (rmdir(dir.c_str()) == 0)
+				++removed;
+		}
+		return removed;
+	}
 
 	struct Metadata
 	{
@@ -464,7 +527,10 @@ namespace PS4SessionLogs
 		if (!WriteSessionInfo(result.directory, metadata, summary) && !result.error)
 			result.error = errno ? errno : EIO;
 		if (!result.error)
+		{
 			unlink(MarkerPath);
+			PruneSessions(FullDiagnostics() ? KeptSessionsDiagnostics : KeptSessions, result.directory);
+		}
 		return result;
 	}
 } // namespace PS4SessionLogs

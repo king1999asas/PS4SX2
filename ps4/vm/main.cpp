@@ -257,6 +257,8 @@ namespace SessionSummary
 	}
 
 	// Keep every completed summary. Raw session archives are stored beside logs.
+	static bool WriteAll(int fd, const char* data, size_t size);
+
 	static void AppendHistory(const std::string& entry)
 	{
 		if (entry.empty())
@@ -277,6 +279,33 @@ namespace SessionSummary
 		}
 		fsync(fd);
 		close(fd);
+		// (AI-assisted) Keep the history to its latest ~128 KB (about 150 sessions) once it passes 256 KB.
+		struct stat st{};
+		if (stat(HistoryPath, &st) == 0 && st.st_size > (256 << 10))
+		{
+			const int in = open(HistoryPath, O_RDONLY);
+			if (in < 0)
+				return;
+			std::string tail(128 << 10, '\0');
+			const off_t from = st.st_size - static_cast<off_t>(tail.size());
+			const ssize_t got = pread(in, tail.data(), tail.size(), from);
+			close(in);
+			if (got <= 0)
+				return;
+			tail.resize(static_cast<size_t>(got));
+			const size_t cut = tail.find(Separator);
+			if (cut == std::string::npos)
+				return;
+			tail.erase(0, cut + std::strlen(Separator));
+			const std::string temporary = std::string(HistoryPath) + ".tmp";
+			const int out = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+			if (out < 0)
+				return;
+			const bool ok = WriteAll(out, tail.data(), tail.size()) && fsync(out) == 0;
+			close(out);
+			if (!ok || rename(temporary.c_str(), HistoryPath) != 0)
+				unlink(temporary.c_str());
+		}
 	}
 
 	static bool WriteAll(int fd, const char* data, size_t size)
@@ -905,6 +934,8 @@ namespace UsbLog
 		const size_t slash = archive_dir.find_last_of('/');
 		if (slash == std::string::npos || slash + 1 >= archive_dir.size())
 			return false;
+		if (!PS4SessionLogs::FullDiagnostics())
+			return true; // (AI-assisted) USB copies only with Diagnóstico completo
 		std::string why;
 		const std::string usb_logs = FindTargetDir(why);
 		if (usb_logs.empty())
@@ -982,6 +1013,10 @@ namespace UsbLog
 	static int CopyNow(const std::string& current_entry, const std::string& session_name, bool final_snapshot,
 	                   std::string& why)
 	{
+		// (AI-assisted) Without Diagnóstico completo nothing is written to a USB drive: a player's drive
+		// (often the one with their games) gets no logs folder they never asked for.
+		if (!PS4SessionLogs::FullDiagnostics())
+			return -4;
 		const std::string dir = FindTargetDir(why);
 		if (dir.empty())
 			return -1;
@@ -1026,6 +1061,9 @@ namespace UsbLog
 			ProbeLog("USB log: current session saved under %s; archived sessions still pending\n", why.c_str());
 		else if (state == -1)
 			ProbeLog("USB log: no writable USB drive found (/mnt/usb0-7):%s\n", why.c_str());
+		else if (state == -4)
+			ProbeLog("USB log: off (Diagnóstico completo: No); the last %zu sessions stay on the console\n",
+				PS4SessionLogs::KeptSessions);
 		else
 			ProbeLog("USB log: copy failed (%d):%s\n", state, why.c_str());
 	}
@@ -1131,6 +1169,27 @@ static HostPollGate s_host_poll_gate;
 static u64 s_host_clock_checks = 0;
 static u64 s_last_host_clock_checks = 0;
 static bool s_verbose_diag = false;
+// (AI-assisted) Diagnóstico completo off (the default): the logs are cut back past a size and nothing
+// goes to a USB drive (UsbLog), so players don't fill their console or drive with files they can't use.
+static bool s_light_logs = false;
+static constexpr size_t LightBootLogLimit = 2u << 20, LightBootLogHead = 512u << 10;
+static constexpr off_t LightStreamLogLimit = 1 << 20, LightStreamLogHead = 256 << 10;
+
+// Cuts stdout's or stderr's log file back to its first `keep_head` bytes and a marker once it passes
+// `limit`, like the boot log (ProbeLogger). Called from the 5-second heartbeat.
+static void CapStreamLog(int fd, off_t limit, off_t keep_head)
+{
+	struct stat st{};
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= limit)
+		return;
+	std::fflush(fd == STDOUT_FILENO ? stdout : stderr);
+	static constexpr char marker[] =
+		"\n[... log recortado: se guardan el principio y lo más reciente. Con Diagnóstico completo se guarda entero ...]\n";
+	if (lseek(fd, keep_head, SEEK_SET) >= 0 && ftruncate(fd, keep_head) == 0)
+	{
+		[[maybe_unused]] const ssize_t written = write(fd, marker, sizeof(marker) - 1);
+	}
+}
 
 #if defined(PCSX2_PS4_VM_BOOT_JIT)
 extern std::atomic<int> g_orbis_vu1_dump_request;
@@ -1551,6 +1610,11 @@ void VMHostPoll()
 		// Late loader logs still need migration, but never at EE event frequency.
 		// Filesystem calls here are bounded by the heartbeat (normally 5 seconds).
 		MigrateLegacyLogs();
+		if (s_light_logs)
+		{
+			CapStreamLog(STDOUT_FILENO, LightStreamLogLimit, LightStreamLogHead);
+			CapStreamLog(STDERR_FILENO, LightStreamLogLimit, LightStreamLogHead);
+		}
 		const double interval = elapsed - s_last_log;
 		const double ee_mcycles = static_cast<u32>(cpuRegs.cycle - s_last_ee_cycle) / (interval * 1000000.0);
 		const double host_polls_per_second = (s_host_poll_calls - s_last_host_poll_calls) / interval;
@@ -2669,6 +2733,9 @@ int main()
 	const bool synchronous_log = access("/data/PS4SX2/vm-sync-log", F_OK) == 0 || s_verbose_diag;
 	const bool kernel_log = access("/data/PS4SX2/vm-kernel-log", F_OK) == 0 || s_verbose_diag;
 	const int log_thread_result = PS4ProbeLogger::Start(s_log, synchronous_log, kernel_log);
+	s_light_logs = !PS4SessionLogs::FullDiagnostics();
+	if (s_light_logs)
+		PS4ProbeLogger::SetSizeLimit(LightBootLogLimit, LightBootLogHead);
 	// Live telemetry to PC debug server (reads /data/PS4SX2/telemetry.conf). Needs proper testing.
 	const bool telemetry_started = PS4Telemetry::Start();
 	// Record entry before module loading, so a stalled re-launch still has a startup marker.
@@ -2678,6 +2745,9 @@ int main()
 	PS4Telemetry::Stage("boot");
 	ProbeLog("Telemetry: PC debug server target from /data/PS4SX2/telemetry.conf (create with 'host=PC_IP port=19423')\n");
 	ProbeLog("Log directory: /data/PS4SX2/logs migrated=%d\n", migrated_logs);
+	ProbeLog("Logs: %s\n", s_light_logs ?
+		"light (Diagnóstico completo: No): boot log cut back past 2 MB, stdout/stderr past 1 MB, last 10 sessions kept, no USB copy" :
+		"full (Diagnóstico completo: Sí): whole logs, last 20 sessions kept, copied to a USB drive");
 	ProbeLog("Session archive: directory=%s moved=%d errno=%d (all sessions retained)\n",
 		archived_logs.directory, archived_logs.moved, archived_logs.error);
 	ProbeLog("PS4 log startup: fd=%d synchronous_marker=%d kernel_mirror=%d thread_result=%d verbose=%d\n", s_log, synchronous_log, kernel_log, log_thread_result, s_verbose_diag ? 1 : 0);

@@ -5,6 +5,7 @@
 #include "common/Timer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -45,6 +46,8 @@ namespace
 	bool s_kernel_mirror = true; // Before Start, no file is available.
 	std::size_t s_head = 0, s_count = 0;
 	int s_fd = -1;
+	std::atomic<std::size_t> s_size_limit{0}, s_keep_head{0};
+	long long s_file_size = -1; // worker only; -1 until first measured
 	Counters s_counters;
 	Common::Timer::Value s_last_sync = 0;
 
@@ -55,6 +58,23 @@ namespace
 		if (s_fd >= 0)
 		{
 			const auto write_start = Common::Timer::GetCurrentValue();
+			if (const std::size_t limit = s_size_limit.load(std::memory_order_relaxed))
+			{
+				if (s_file_size < 0)
+				{
+					const off_t end = lseek(s_fd, 0, SEEK_END);
+					s_file_size = end < 0 ? 0 : static_cast<long long>(end);
+				}
+				const std::size_t head = s_keep_head.load(std::memory_order_relaxed);
+				if (static_cast<std::size_t>(s_file_size) + length > limit && head < limit)
+				{
+					static constexpr char marker[] =
+						"\n[... log recortado: se guardan el principio y lo más reciente. Con Diagnóstico completo se guarda entero ...]\n";
+					if (lseek(s_fd, static_cast<off_t>(head), SEEK_SET) >= 0 && ftruncate(s_fd, static_cast<off_t>(head)) == 0 &&
+						write(s_fd, marker, sizeof(marker) - 1) == static_cast<ssize_t>(sizeof(marker) - 1))
+						s_file_size = static_cast<long long>(head + sizeof(marker) - 1);
+				}
+			}
 			std::size_t offset = 0;
 			while (offset < length)
 			{
@@ -68,6 +88,8 @@ namespace
 				}
 				offset += static_cast<std::size_t>(count);
 			}
+			if (s_file_size >= 0)
+				s_file_size += static_cast<long long>(offset);
 			const auto now = Common::Timer::GetCurrentValue();
 			result.write_ms = Common::Timer::ConvertValueToSeconds(now - write_start) * 1000.0;
 			const std::string_view message(text, length);
@@ -227,4 +249,10 @@ void PS4ProbeLogger::Stop()
 		WriteSink(summary, std::min(static_cast<std::size_t>(length), sizeof(summary) - 1));
 	s_fd = -1;
 	pthread_mutex_unlock(&s_mutex);
+}
+
+void PS4ProbeLogger::SetSizeLimit(std::size_t limit, std::size_t keep_head)
+{
+	s_keep_head.store(keep_head, std::memory_order_relaxed);
+	s_size_limit.store(limit, std::memory_order_relaxed);
 }
