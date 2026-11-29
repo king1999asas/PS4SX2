@@ -3843,7 +3843,10 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
 	EndRenderPass();
 #if defined(PCSX2_PS4)
 	// The previous frame's flip must be out before acquiring: VideoOut picks images by frame count.
-	PS4CompleteDeferredFlip(UINT64_MAX);
+	{
+		PS4_GS_SCOPE(FlipWait); // (AI-assisted) diagnostics: how much of the per-frame GPU wait is this one
+		PS4CompleteDeferredFlip(UINT64_MAX);
+	}
 #endif
 
 	// Check if the device was lost.

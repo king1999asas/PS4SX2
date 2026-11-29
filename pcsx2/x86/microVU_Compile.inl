@@ -481,6 +481,32 @@ void mVUtestCycles(microVU& mVU, microFlagCycles& mFC)
 				break;
 		}
 	}
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) VU1: the exit path goes to the cold area (see microVU::coldStart) and the test jumps to it
+	// only when the cycles are used up; the same code, emitted at the same point of the compile, elsewhere.
+	if (mVU.coldPtr && mVU.coldEnd - mVU.coldPtr >= 16 * 1024)
+	{
+		u8* const hot = xGetPtr();
+		xSetPtr(mVU.coldPtr);
+		u8* const cold = xGetPtr();
+		xLoadFarAddr(rax, &mVUpBlock->pState);
+		xCALL((void*)mVU.copyPLState);
+		if (EmuConfig.Gamefixes.VUSyncHack || EmuConfig.Gamefixes.FullVU0SyncHack)
+			xMOV(ptr32[&mVU.regs().nextBlockCycles], mVUcycles);
+		mVUendProgram(mVU, &mFC, 0);
+		mVU.coldPtr = xGetPtr();
+		xSetPtr(hot);
+
+		xMOV(eax, ptr32[&mVU.cycles]);
+		if (EmuConfig.Gamefixes.VUSyncHack)
+			xSUB(eax, mVUcycles);
+		else
+			xSUB(eax, 1);
+		xJcc(Jcc_Signed, cold);
+		xSUB(ptr32[&mVU.cycles], mVUcycles);
+		return;
+	}
+#endif
 	xMOV(eax, ptr32[&mVU.cycles]);
 	if (EmuConfig.Gamefixes.VUSyncHack)
 		xSUB(eax, mVUcycles); // Running behind, make sure we have time to run the block

@@ -32,6 +32,19 @@ void mVUinit(microVU& mVU, uint vuIndex)
 	mVU.progMemMask  =  mVU.progSize-1;
 	mVU.cache        = vuIndex ? SysMemory::GetVU1Rec() : SysMemory::GetVU0Rec();
 	mVU.prog.x86end  = (vuIndex ? SysMemory::GetVU1RecEnd() : SysMemory::GetVU0RecEnd()) - (mVUcacheSafeZone * _1mb);
+#if defined(PCSX2_PS4_VM_BOOT)
+	if (vuIndex == 1)
+	{
+		// [hot code ... x86end][hot safe zone][cold code, 4 MB][safe zone]
+		constexpr uptr cold_bytes = 4 * _1mb;
+		if (mVU.prog.x86end - mVU.cache > static_cast<sptr>(cold_bytes + (mVUcacheSafeZone * _1mb) + 16 * _1mb))
+		{
+			mVU.coldEnd = mVU.prog.x86end;
+			mVU.coldStart = mVU.coldEnd - cold_bytes;
+			mVU.prog.x86end = mVU.coldStart - (mVUcacheSafeZone * _1mb);
+		}
+	}
+#endif
 
 	mVU.regAlloc.reset(new microRegAlloc(mVU.index));
 }
@@ -69,6 +82,9 @@ void mVUreset(microVU& mVU, bool resetReserve)
 
 	mVU.regs().nextBlockCycles = 0;
 	memset(&mVU.prog.lpState, 0, sizeof(mVU.prog.lpState));
+#if defined(PCSX2_PS4_VM_BOOT)
+	mVU.coldPtr = mVU.coldStart;
+#endif
 #if defined(ORBIS_VULKAN) || defined(PCSX2_PS4_VM_BOOT)
 	mVU.entryCacheGeneration++;
 #endif

@@ -35,6 +35,8 @@ namespace PS4GSProfile
 		TCCreateSource, // LookupSource: a new source (CreateSource)
 		FenceWaitGPU,   // WaitForCommandBufferCompletion: vkWaitForFences only (every call timed)
 		FrameCleanup,   // CommandBufferCompleted: the finished frame's deferred frees and queries (every call)
+		FlipWait,       // BeginPresent: waiting for the previous frame's flip (its GPU work) to be out (every call)
+		StreamWait,     // VKStreamBuffer: waiting for the GPU to free stream buffer space (every call)
 		Count
 	};
 	enum GIFKind

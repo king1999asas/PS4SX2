@@ -107,6 +107,15 @@ struct microVU
 	std::FILE*                     logFile;  // Log File Pointer
 
 	u8* cache;        // Dynarec Cache Start (where we will start writing the recompiled code to)
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) PS4, VU1: the out-of-line code each block runs when its cycles are used up (save the
+	// pipeline state and flags, leave the program) goes here instead of between the block's cycle test and
+	// its body, so the hot code is ~260 bytes shorter a block and its test falls through instead of jumping
+	// over it. Placed above the hot code's limit and its safe zone; reset with the cache (mVUreset).
+	u8* coldStart = nullptr;
+	u8* coldPtr = nullptr;
+	u8* coldEnd = nullptr;
+#endif
 	u8* startFunct;   // Function Ptr to the recompiler dispatcher (start)
 	u8* exitFunct;    // Function Ptr to the recompiler dispatcher (exit)
 	u8* startFunctXG; // Function Ptr to the recompiler dispatcher (xgkick resume)

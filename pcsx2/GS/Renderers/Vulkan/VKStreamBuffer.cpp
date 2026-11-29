@@ -6,6 +6,9 @@
 extern std::atomic<int> g_orbis_gs_pfw; // vk-285-103 (OrbisEEDiag.cpp)
 #include "GS/Renderers/Vulkan/VKBuilders.h"
 #include "GS/Renderers/Vulkan/VKStreamBuffer.h"
+#if defined(PCSX2_PS4)
+#include "ps4/core/GSProfilePS4.h"
+#endif
 
 #include "common/Assertions.h"
 #include "common/BitUtils.h"
@@ -383,7 +386,12 @@ bool VKStreamBuffer::WaitForClearSpace(u32 num_bytes)
 		return false;
 
 	// Wait until this fence is signaled. This will fire the callback, updating the GPU position.
-	GSDeviceVK::GetInstance()->WaitForFenceCounter(iter->first);
+	{
+#if defined(PCSX2_PS4)
+		PS4_GS_SCOPE(StreamWait); // (AI-assisted) diagnostics: stream buffer space waits
+#endif
+		GSDeviceVK::GetInstance()->WaitForFenceCounter(iter->first);
+	}
 	m_tracked_fences.erase(
 		m_tracked_fences.begin(), m_current_offset == iter->second ? m_tracked_fences.end() : ++iter);
 	m_current_offset = new_offset;
