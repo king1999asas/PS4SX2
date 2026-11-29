@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 
 extern void ProbeLog(const char*, ...);
@@ -570,6 +571,13 @@ namespace PS4EEHotspots
 			++s_workers[command & 15];
 	}
 
+	// (AI-assisted) SYSCALL, by call number (the caller checks enabled). EE thread only.
+	static u64 s_syscalls[256];
+	void RecordSyscall(u8 call)
+	{
+		++s_syscalls[call];
+	}
+
 	void LogInterval(double seconds)
 	{
 		if (seconds <= 0)
@@ -601,6 +609,38 @@ namespace PS4EEHotspots
 							write, wide ? 64 : 32, 0x10002000 + reg * 4, static_cast<unsigned long long>(count), count / seconds);
 					count = 0;
 				}
+		{
+			u64 total = 0;
+			u8 top[8] = {};
+			unsigned found = 0;
+			for (unsigned call = 0; call < 256; ++call)
+			{
+				const u64 count = s_syscalls[call];
+				total += count;
+				if (!count)
+					continue;
+				unsigned at = found < 8 ? found++ : 8;
+				while (at > 0 && s_syscalls[top[at - 1]] < count)
+				{
+					if (at < 8)
+						top[at] = top[at - 1];
+					--at;
+				}
+				if (at < 8)
+					top[at] = static_cast<u8>(call);
+			}
+			if (total)
+			{
+				char text[256];
+				int length = 0;
+				for (unsigned i = 0; i < found && length < static_cast<int>(sizeof(text)) - 24; ++i)
+					length += std::snprintf(text + length, sizeof(text) - length, "%s%02x:%.0f", i ? "," : "",
+						top[i], s_syscalls[top[i]] / seconds);
+				ProbeLog("EE syscalls: seconds=%.2f per_second=%.0f top_call_per_second=%s\n", seconds, total / seconds,
+					found ? text : "-");
+			}
+			std::memset(s_syscalls, 0, sizeof(s_syscalls));
+		}
 		for (unsigned command = 0; command < 16; ++command)
 		{
 			if (s_workers[command])

@@ -389,9 +389,9 @@ namespace PS4GameMenu
 		// Settings view. Each option is stored as the marker files that main.cpp
 		// reads, so it applies to the next game started from the launcher.
 		constexpr const char* SettingPrefix = "ps4sx2://setting/";
-		constexpr size_t SettingCount = 12;
+		constexpr size_t SettingCount = 13;
 		// Settings from here on apply to every game (not saved per game).
-		constexpr size_t FirstGlobalSetting = 10;
+		constexpr size_t FirstGlobalSetting = 11;
 		struct LauncherSetting
 		{
 			const char* name;
@@ -420,6 +420,8 @@ namespace PS4GameMenu
 				{"Activado", "Desactivado"}, 2},
 			{"Precisión matemática", "Rápida acelera la geometría 3D (VU1) sin tocar la lógica ni el sonido; puede causar fallos de imagen. Mejor Normal.",
 				{"Normal", "Rápida"}, 2},
+			{"Atajos del kernel", "Acelera las esperas del juego (vídeos, cargas) y algunas llamadas al sistema de la PS2. Si un juego se cuelga o va raro, pon No.",
+				{"Sí", "No"}, 2},
 			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PS4SX2.",
 				{"Alta", "Normal"}, 2},
 			{"Diagnóstico completo", "Para pruebas: logs completos con perfiles y copia al USB (20 partidas). Añade carga. Con No: un log pequeño de las 10 últimas.",
@@ -487,7 +489,8 @@ namespace PS4GameMenu
 				case 7: return Marker("vm-no-fast-boot") ? 1u : 0u;
 				case 8: return Marker("vm-no-audio") ? 1u : 0u;
 				case 9: return Marker("vm-fast-math") ? 1u : 0u;
-				case 10: return Marker("vm-no-thread-priority") ? 1u : 0u;
+				case 10: return Marker("vm-no-kernel-hle") ? 1u : 0u;
+				case 11: return Marker("vm-no-thread-priority") ? 1u : 0u;
 				default:
 					return Marker("vm-ee-hotspots") || Marker("vm-profile-perf") ||
 					       Marker("vm-profile-ee") || Marker("vm-profile-gs") || Marker("vm-profile-ipu") ? 1u : 0u;
@@ -528,7 +531,8 @@ namespace PS4GameMenu
 				case 7: SetMarker("vm-no-fast-boot", value == 1); break;
 				case 8: SetMarker("vm-no-audio", value == 1); break;
 				case 9: SetMarker("vm-fast-math", value == 1); break;
-				case 10: SetMarker("vm-no-thread-priority", value == 1); break;
+				case 10: SetMarker("vm-no-kernel-hle", value == 1); break;
+				case 11: SetMarker("vm-no-thread-priority", value == 1); break;
 				default:
 					SetMarker("vm-no-ee-hotspots", false);
 					SetMarker("vm-no-perf-profile", false);
@@ -551,7 +555,7 @@ namespace PS4GameMenu
 		constexpr const char* GameMarkers[] = {"vm-ee-cycle-normal", "vm-ee-cycle-underclock", "vm-ee-cycle-minimum",
 			"vm-ee-cycle-skip", "vm-ee-cycle-skip2", "vm-ee-cycle-skip3", "vm-fast-cdvd", "vm-skip-smc", "vm-smc-pages",
 			"vm-gpu-readback-unsync", "vm-gpu-readback-off", "vm-blend-minimum", "vm-no-fast-boot", "vm-no-audio",
-			"vm-fast-math"};
+			"vm-fast-math", "vm-no-kernel-hle"};
 		struct CurrentGame
 		{
 			std::string serial;

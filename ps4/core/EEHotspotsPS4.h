@@ -22,5 +22,6 @@ namespace PS4EEHotspots
 	void SampleEvent(u32 pc, u32 pending);
 	void RecordIPU(u32 pc, u32 address, bool write, bool wide);
 	void RecordWorker(u32 command);
+	void RecordSyscall(u8 call);
 	void LogInterval(double seconds);
 } // namespace PS4EEHotspots

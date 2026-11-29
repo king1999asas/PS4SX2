@@ -4,6 +4,9 @@
 #include "Common.h"
 #include "OrbisEEDiag.h" // vk-285-100
 #include "OrbisEEHle.h" // vk-285-102
+#if defined(PCSX2_PS4_VM_BOOT)
+#include "ps4/core/EEHotspotsPS4.h"
+#endif
 
 #include <float.h>
 
@@ -921,6 +924,11 @@ void SYSCALL()
 	BIOS_LOG("Bios call: %s (%x)", R5900::bios[call], call);
 
 	ORBIS_EEDIAG(OrbisEEDiag::syscalls[call]++); // PS5 port (vk-285-100)
+#if defined(PCSX2_PS4_VM_BOOT)
+	if (PS4EEHotspots::enabled) // (AI-assisted) diagnostics: syscall rates by number
+		PS4EEHotspots::RecordSyscall(call);
+	OrbisYieldSyscall(call);
+#endif
 
 	// PS5 port (vk-285-102): GetThreadId from the cache while the thread can't have changed (OrbisEEHle.h).
 	if (call == 0x2f && OrbisTidSyscall())

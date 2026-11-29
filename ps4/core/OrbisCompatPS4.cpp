@@ -41,3 +41,10 @@ u64 g_orbis_tid_checks = 0;
 u64 g_orbis_tid_mismatches = 0;
 u64 g_orbis_eret_skips = 0;
 u64 g_orbis_eret_block[4] = {};
+// (AI-assisted) "Atajos del kernel" (OrbisEEHle.h): set by main.cpp at boot; counters written by the EE thread.
+bool g_ps4_yield_ff = false;
+u64 g_ps4_yield_calls = 0;
+u64 g_ps4_yield_kept = 0;
+u64 g_ps4_yield_spins = 0;
+u64 g_ps4_yield_ffs = 0;
+u64 g_ps4_yield_ff_cycles = 0;

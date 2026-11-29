@@ -562,6 +562,9 @@ __fi void _cpuEventTest_Shared()
 	{
 		cpuRegs.cycle = cpuRegs.nextEventCycle;
 	}
+#if defined(PCSX2_PS4_VM_BOOT)
+	OrbisYieldFastForward(); // (AI-assisted) "Atajos del kernel": a RotateThreadReadyQueue spin (OrbisEEHle.h)
+#endif
 
 	eeEventTestIsActive = false;
 }
