@@ -25,6 +25,7 @@
 #if defined(PCSX2_PS4_VM_BOOT)
 #include "ps4/core/EEHotspotsPS4.h"
 #include "ps4/core/WorkerProfilePS4.h"
+#include "ps4/core/VU1DispatchStatsPS4.h"
 #endif
 
 class microBlockManager;

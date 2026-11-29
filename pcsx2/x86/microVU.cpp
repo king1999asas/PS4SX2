@@ -269,8 +269,16 @@ _mVUt __fi void* mVUsearchProg(u32 startPC, uptr pState)
 
 	if (!quick.prog) // If null, we need to search for new program
 	{
+#if defined(PCSX2_PS4_VM_BOOT)
+		if constexpr (vuIndex == 1)
+			PS4VU1Dispatch::Add(PS4VU1Dispatch::ListSearches);
+#endif
 		for (auto it = list->begin(); it != list->end(); ++it)
 		{
+#if defined(PCSX2_PS4_VM_BOOT)
+			if constexpr (vuIndex == 1)
+				PS4VU1Dispatch::Add(PS4VU1Dispatch::ListCompares);
+#endif
 			bool b = mVUcmpProg(mVU, *it[0]);
 
 			if (b)
@@ -291,6 +299,10 @@ _mVUt __fi void* mVUsearchProg(u32 startPC, uptr pState)
 		}
 
 		// If cleared and program not found, make a new program instance
+#if defined(PCSX2_PS4_VM_BOOT)
+		if constexpr (vuIndex == 1)
+			PS4VU1Dispatch::Add(PS4VU1Dispatch::NewPrograms);
+#endif
 		mVU.prog.cleared = 0;
 		mVU.prog.isSame  = 1;
 		mVU.prog.cur     = mVUcreateProg(mVU, mVU.regs().start_pc/8);
@@ -538,7 +550,30 @@ void OrbisVU1Dump()
 	const auto t0 = std::chrono::steady_clock::now();
 	microVU& mVU = microVU1;
 	std::vector<u8> out;
-	out.reserve(8u << 20);
+	{
+		// (AI-assisted) Reserve the exact size: a city's cache is ~8 MB of code and ~650 programs of 16 KiB, and
+		// growing by doubling would hold two copies at once on the MTVU thread.
+		size_t bytes = 8 + 4 + 4 + 8 + 8 + 0x4000 + 0x4000 + 8 + 8 + 4;
+		bytes += (mVU.prog.x86ptr && mVU.prog.x86ptr > mVU.cache) ? static_cast<size_t>(mVU.prog.x86ptr - mVU.cache) : 0;
+		for (u32 i = 0; i < mProgSize / 2; i++)
+		{
+			const microProgramList* list = mVU.prog.prog[i];
+			if (!list)
+				continue;
+			for (const microProgram* prog : *list)
+			{
+				if (!prog)
+					continue;
+				bytes += 12 + 8 * (prog->ranges ? prog->ranges->size() : 0) + sizeof(prog->data) + 4;
+				for (u32 pc = 0; pc < mProgSize / 2; pc++)
+				{
+					if (const microBlockManager* bm = prog->block[pc])
+						bm->forEachBlock([&bytes](const microBlock&) { bytes += 12; });
+				}
+			}
+		}
+		out.reserve(bytes);
+	}
 	const auto put = [&out](const void* p, size_t size) {
 		const u8* b = static_cast<const u8*>(p);
 		out.insert(out.end(), b, b + size);

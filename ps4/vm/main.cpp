@@ -183,6 +183,10 @@ bool PS4SessionStatsDetailedSamplingRequested()
 	return s_detailed_session_metrics.load(std::memory_order_relaxed);
 }
 
+#if defined(PCSX2_PS4_VM_BOOT_JIT)
+extern std::atomic<int> g_orbis_vu1_dump_request; // MTVU.cpp
+#endif
+
 namespace SessionSummary
 {
 	constexpr const char* HistoryPath = "/data/PS4SX2/session-history.txt";
@@ -201,6 +205,8 @@ namespace SessionSummary
 	static std::string s_title, s_serial, s_date, s_stamp;
 	static std::string s_settings = "Ajustes: no registrados\n";
 	static bool s_active = false;
+	static int s_vu1_dumps = 0; // VU1 code captures requested this session (full diagnostics)
+	static float s_vu1_dump_at = 0.0f;
 	static size_t s_metrics_flushed = 0;
 	static bool s_metrics_header_written = false;
 	static constexpr const char* MetricsPath = "/data/PS4SX2/logs/session-metrics.csv";
@@ -373,6 +379,8 @@ namespace SessionSummary
 			std::lock_guard lock(s_mutex);
 			s_samples.clear();
 			s_marks.clear();
+			s_vu1_dumps = 0;
+			s_vu1_dump_at = 0.0f;
 			s_start = Common::Timer::GetCurrentValue();
 			const time_t now = time(nullptr);
 			struct tm local{};
@@ -436,6 +444,30 @@ namespace SessionSummary
 			static_cast<float>(frame_ms), static_cast<float>(frame_max_ms), static_cast<float>(ee), static_cast<float>(ee_ms),
 			static_cast<float>(gs), static_cast<float>(gs_ms), static_cast<float>(vu1), static_cast<float>(vu1_ms),
 			static_cast<float>(gpu), static_cast<float>(gpu_ms)});
+#if defined(PCSX2_PS4_VM_BOOT_JIT)
+		// (AI-assisted) With full diagnostics, capture the VU1 recompiler's code (vu1dump-N.bin, archived
+		// with the session) once VU1 has held the game back for 5 seconds in a row, and once more at
+		// least 3 minutes later: the x86 code of the hot programs, to see what each VU1 instruction
+		// costs. The MTVU thread takes it between two programs (~20 MB in a city, a one-off hitch).
+		if (PS4EEHotspots::VU1ProgramProfileEnabled() && s_vu1_dumps < 2 && s_samples.size() >= 5)
+		{
+			bool held = true;
+			for (size_t i = s_samples.size() - 5; i < s_samples.size() && held; i++)
+			{
+				const Sample& v = s_samples[i];
+				held = v.speed < 92.0f && v.vu1 >= 85.0f && v.vu1 >= v.ee && v.vu1 >= v.gs;
+			}
+			const float now = s_samples.back().t;
+			if (held && (s_vu1_dumps == 0 || now - s_vu1_dump_at >= 180.0f))
+			{
+				g_orbis_vu1_dump_request.store(1, std::memory_order_release);
+				s_vu1_dumps++;
+				s_vu1_dump_at = now;
+				ProbeLog("VU1 dump requested automatically: VU1 held the game back for 5 s (capture %d of 2, at %.0f s)\n",
+					s_vu1_dumps, static_cast<double>(now));
+			}
+		}
+#endif
 	}
 
 	static void SetSettings(int ee_rate, int ee_skip, bool fast_cdvd, bool fast_boot, bool audio, int download_mode,

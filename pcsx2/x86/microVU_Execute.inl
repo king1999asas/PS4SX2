@@ -361,8 +361,16 @@ _mVUt void* mVUexecute(u32 startPC, u32 cycles)
 		{
 			mVU.prog.isSame = -1;
 			mVU.prog.cur = slot.prog;
+#if defined(PCSX2_PS4_VM_BOOT)
+			if constexpr (vuIndex == 1)
+				PS4VU1Dispatch::Add(PS4VU1Dispatch::EntryHits);
+#endif
 			return slot.entry;
 		}
+#if defined(PCSX2_PS4_VM_BOOT)
+		if constexpr (vuIndex == 1)
+			PS4VU1Dispatch::Add(PS4VU1Dispatch::EntryMisses);
+#endif
 		void* entry = mVUsearchProg<vuIndex>(pc, (uptr)&mVU.prog.lpState);
 		slot.quick = quick;
 		slot.prog = mVU.prog.cur;

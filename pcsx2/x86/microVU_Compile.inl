@@ -1158,6 +1158,15 @@ _mVUt void* mVUcompileJIT(u32 startPC, uptr ptr)
 		microVU& mVU = mVUx;
 		microBlock* pBlock = (microBlock*)ptr;
 		microJumpCache& jc = pBlock->jumpCache[startPC / 8];
+#if defined(PCSX2_PS4_VM_BOOT)
+		if constexpr (vuIndex == 1)
+			PS4VU1Dispatch::Add(PS4VU1Dispatch::JitCalls);
+		if constexpr (vuIndex == 1)
+		{
+			if (jc.prog && jc.prog == mVU.prog.quick[startPC / 8].prog)
+				PS4VU1Dispatch::Add(PS4VU1Dispatch::JitHits);
+		}
+#endif
 		if (jc.prog && jc.prog == mVU.prog.quick[startPC / 8].prog)
 			return jc.x86ptrStart;
 		void* v = mVUsearchProg<vuIndex>(startPC, (uptr)&pBlock->pStateEnd);

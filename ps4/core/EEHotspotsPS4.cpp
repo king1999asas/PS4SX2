@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 // (AI-assisted) EE-owned histograms plus MTVU VU1 samples, handed off through double buffers.
 #include "EEHotspotsPS4.h"
+#include "VU1DispatchStatsPS4.h"
 #include "pcsx2/vtlb.h"
 
 #include <algorithm>
@@ -333,6 +334,27 @@ namespace PS4EEHotspots
 			s_vu1_program_buffers[read_buffer].micro_entries = {};
 			ProbeLog("VU1 program profile: seconds=%.2f runs=%llu cycles=%llu metric=exact_guest_cycles_by_entry_pc dropped=0\n",
 				seconds, static_cast<unsigned long long>(total_runs), static_cast<unsigned long long>(total_cycles));
+			{
+				// (AI-assisted) How programs and JR/JALR targets were found since the last report, and how
+				// many microcode uploads changed nothing (not cleared). See VU1DispatchStatsPS4.h.
+				static u64 s_last[PS4VU1Dispatch::Count] = {};
+				u64 d[PS4VU1Dispatch::Count];
+				for (unsigned i = 0; i < PS4VU1Dispatch::Count; i++)
+				{
+					const u64 now = PS4VU1Dispatch::Get(static_cast<PS4VU1Dispatch::Counter>(i));
+					d[i] = now - s_last[i];
+					s_last[i] = now;
+				}
+				const auto ull = [](u64 v) { return static_cast<unsigned long long>(v); };
+				ProbeLog("VU1 dispatch: seconds=%.2f micro_writes=%llu micro_same=%llu micro_changed_bytes=%llu "
+						 "entry_hits=%llu entry_misses=%llu list_searches=%llu list_compares=%llu new_programs=%llu "
+						 "jit_calls=%llu jit_hits=%llu\n",
+					seconds, ull(d[PS4VU1Dispatch::MicroWrites]), ull(d[PS4VU1Dispatch::MicroSame]),
+					ull(d[PS4VU1Dispatch::MicroBytes]), ull(d[PS4VU1Dispatch::EntryHits]),
+					ull(d[PS4VU1Dispatch::EntryMisses]), ull(d[PS4VU1Dispatch::ListSearches]),
+					ull(d[PS4VU1Dispatch::ListCompares]), ull(d[PS4VU1Dispatch::NewPrograms]),
+					ull(d[PS4VU1Dispatch::JitCalls]), ull(d[PS4VU1Dispatch::JitHits]));
+			}
 			for (const RankedProgram& program : top)
 			{
 				if (!program.runs)

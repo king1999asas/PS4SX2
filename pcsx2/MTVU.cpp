@@ -19,6 +19,8 @@
 #if defined(PCSX2_PS4_VM_BOOT)
 #include "ps4/core/ThreadCPUMetricsPS4.h"
 #include "ps4/core/ThreadAffinityPS4.h"
+#include "ps4/core/VU1DispatchStatsPS4.h"
+#include <unistd.h>
 #endif
 
 VU_Thread vu1Thread;
@@ -419,6 +421,24 @@ void VU_Thread::ExecuteRingBuffer()
 					u32 vu_micro_addr = Read();
 					u32 size = Read();
 					OrbisHist(4, vu_micro_addr, size, 0, 0); // vk-285-80
+#if defined(PCSX2_PS4_VM_BOOT)
+					// (AI-assisted) PS4: an upload identical to what micro memory already holds changes no
+					// program, so it neither clears the recompiler nor copies (PCSX2 skips the clear the same
+					// way for EE writes to micro memory; its MPG path doesn't compare because a clear is cheap
+					// on a PC). Here a clear wipes the 2,048 quick entries, the entry cache and every JR/JALR
+					// jump cache hit, and the next start of each program searches its list again.
+					// /data/PS4SX2/vm-vu1-always-clear restores the clear. Needs proper testing.
+					static const bool s_always_clear = access("/data/PS4SX2/vm-vu1-always-clear", F_OK) == 0;
+					PS4VU1Dispatch::Add(PS4VU1Dispatch::MicroWrites);
+					if (!s_always_clear && vu_micro_addr + size <= 0x4000 &&
+						std::memcmp(&VU1.Micro[vu_micro_addr], &buffer[m_read_pos], size) == 0)
+					{
+						PS4VU1Dispatch::Add(PS4VU1Dispatch::MicroSame);
+						m_read_pos += size_u32(size);
+						break;
+					}
+					PS4VU1Dispatch::Add(PS4VU1Dispatch::MicroBytes, size);
+#endif
 					CpuVU1->Clear(vu_micro_addr, size);
 					Read(&VU1.Micro[vu_micro_addr], size);
 					break;
