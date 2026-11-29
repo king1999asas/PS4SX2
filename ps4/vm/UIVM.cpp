@@ -206,17 +206,21 @@ namespace ImGuiManager
 		// (AI-assisted) Use the GS thread's existing samples; avoid CPU/GS sharing.
 		if (!s_show_performance_hud || VMManager::GetState() != VMState::Running || PerformanceMetrics::GetFPS() <= 0.0f)
 			return;
-		char fields[6][64];
+		// (AI-assisted) Up to seven fields: FPS, speed, PS2 rate, EE/GS/VU1 time per frame and, while the
+		// game runs below 97%, which of the three threads is the brake (the one with the most time).
+		char fields[7][64];
 		if (PerformanceMetrics::IsInternalFPSValid())
-			std::snprintf(fields[0], sizeof(fields[0]), "Game ~%.1f FPS", PerformanceMetrics::GetInternalFPS());
+			std::snprintf(fields[0], sizeof(fields[0]), "Juego ~%.1f FPS", PerformanceMetrics::GetInternalFPS());
 		else
-			std::snprintf(fields[0], sizeof(fields[0]), "Internal FPS N/A");
-		std::snprintf(fields[1], sizeof(fields[1]), "Speed %.0f%%", PerformanceMetrics::GetSpeed());
+			std::snprintf(fields[0], sizeof(fields[0]), "FPS internos N/D");
+		const float speed = PerformanceMetrics::GetSpeed();
+		std::snprintf(fields[1], sizeof(fields[1]), "Velocidad %.0f%%", speed);
 		std::snprintf(fields[2], sizeof(fields[2]), "PS2 %.1f Hz", PerformanceMetrics::GetFPS());
 		const double ee_ms = PerformanceMetrics::GetCPUThreadAverageTime();
 		const float gs_ms = PerformanceMetrics::GetGSThreadAverageTime();
 		const float vu_ms = PerformanceMetrics::GetVUThreadAverageTime();
-		if (ee_ms + gs_ms + vu_ms > 0.0)
+		const bool have_times = ee_ms + gs_ms + vu_ms > 0.0;
+		if (have_times)
 		{
 			std::snprintf(fields[3], sizeof(fields[3]), "EE %.1f ms", ee_ms);
 			std::snprintf(fields[4], sizeof(fields[4]), "GS %.1f ms", gs_ms);
@@ -224,9 +228,17 @@ namespace ImGuiManager
 		}
 		else
 		{
-			std::snprintf(fields[3], sizeof(fields[3]), "EE N/A");
-			std::snprintf(fields[4], sizeof(fields[4]), "GS N/A");
-			std::snprintf(fields[5], sizeof(fields[5]), "VU1 N/A");
+			std::snprintf(fields[3], sizeof(fields[3]), "EE N/D");
+			std::snprintf(fields[4], sizeof(fields[4]), "GS N/D");
+			std::snprintf(fields[5], sizeof(fields[5]), "VU1 N/D");
+		}
+		const bool slow = speed > 0.0f && speed < 97.0f;
+		unsigned count = 6;
+		if (slow && have_times)
+		{
+			const char* brake = ee_ms >= gs_ms && ee_ms >= vu_ms ? "EE" : (gs_ms >= vu_ms ? "GS" : "VU1");
+			std::snprintf(fields[6], sizeof(fields[6]), "Freno: %s", brake);
+			count = 7;
 		}
 		const ImVec2 display = ImGui::GetIO().DisplaySize;
 		if (display.x <= 0.0f || display.y <= 0.0f)
@@ -237,12 +249,12 @@ namespace ImGuiManager
 		float font_size = 22.0f * scale;
 		ImFont* font = ImGui::GetFont();
 		constexpr const char* separator = "  |  ";
-		float widths[6];
+		float widths[7];
 		float separator_width = 0.0f;
 		const auto measure = [&]() {
 			separator_width = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, separator).x;
-			float width = separator_width * 5;
-			for (unsigned i = 0; i < 6; i++)
+			float width = separator_width * static_cast<float>(count - 1);
+			for (unsigned i = 0; i < count; i++)
 			{
 				widths[i] = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, fields[i]).x;
 				width += widths[i];
@@ -259,22 +271,26 @@ namespace ImGuiManager
 			row_width = measure();
 		}
 		float x = (display.x - row_width) * 0.5f;
-		constexpr ImU32 colors[] = {
+		// Speed turns amber below 97% and red below 85%; the brake is always red.
+		const ImU32 speed_color = !slow ? IM_COL32(113, 232, 153, 255) :
+			(speed < 85.0f ? IM_COL32(255, 120, 110, 255) : IM_COL32(255, 196, 77, 255));
+		const ImU32 colors[] = {
 			IM_COL32(88, 211, 255, 255),  // FPS: cyan
-			IM_COL32(113, 232, 153, 255), // Speed: green
+			speed_color,                  // Speed: green, amber or red
 			IM_COL32(223, 232, 245, 255), // PS2 Hz: silver
 			IM_COL32(255, 209, 102, 255), // EE: amber
 			IM_COL32(189, 160, 255, 255), // GS: lilac
 			IM_COL32(255, 155, 190, 255), // VU1: pink
+			IM_COL32(255, 120, 110, 255), // brake: red
 		};
 		ImDrawList* draw = ImGui::GetBackgroundDrawList();
 		draw->AddRectFilled(ImVec2(x - padding, top),
 			ImVec2(x + row_width + padding, top + font_size + 20.0f * scale), IM_COL32(4, 13, 24, 200), 8.0f * scale);
-		for (unsigned i = 0; i < 6; i++)
+		for (unsigned i = 0; i < count; i++)
 		{
 			draw->AddText(font, font_size, ImVec2(x, top + 10.0f * scale), colors[i], fields[i]);
 			x += widths[i];
-			if (i < 5)
+			if (i + 1 < count)
 			{
 				draw->AddText(font, font_size, ImVec2(x, top + 10.0f * scale), IM_COL32(111, 137, 162, 255), separator);
 				x += separator_width;
