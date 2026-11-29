@@ -28,6 +28,7 @@
 #endif
 #if defined(PCSX2_PS4_VM_BOOT)
 #include "ps4/core/ThreadAffinityPS4.h"
+#include <unistd.h> // access(), for the PS4 spin marker
 // (AI-assisted) GSDeviceVK.cpp: flips a completed deferred VideoOut frame without waiting.
 extern void PS4GSPollDeferredFlip();
 #endif
@@ -439,7 +440,20 @@ void MTGS::MainLoop()
 			mtvu_lock.unlock();
 			{
 				const unsigned long long t0 = __builtin_ia32_rdtsc();
+#if defined(PCSX2_PS4_VM_BOOT)
+				// (AI-assisted) PS4: spin ~50 us before sleeping, as the VU thread already does
+				// (vk-285-84). Core 4 is the GS thread's alone, so the spin takes nothing from the
+				// others, while a sleeping GS thread made the EE (the bottleneck when the game is at
+				// 85-99%) pay a kernel semaphore signal to wake it for new work, and then waited out
+				// the wake-up. /data/PS4SX2/vm-gs-no-spin sleeps at once again. Needs proper testing.
+				static const bool s_gs_spin = access("/data/PS4SX2/vm-gs-no-spin", F_OK) != 0;
+				if (s_gs_spin)
+					s_sem_event.WaitForWorkWithSpin();
+				else
+					s_sem_event.WaitForWork();
+#else
 				s_sem_event.WaitForWork();
+#endif
 				g_orbis_gs_idle_ticks += __builtin_ia32_rdtsc() - t0;
 			}
 			mtvu_lock.lock();
@@ -637,7 +651,17 @@ void MTGS::MainLoop()
 							PS4_WORKER_SCOPE(GSWaitVU);
 							orbis_flush_path1_read();
 							mtvu_lock.unlock();
-							for (u32 waited = 0; waited < 20000 && got == 0;)
+							// (AI-assisted) PS4: spin up to 250 us, not 20. The GS thread has core 4 to itself, and
+							// in Bee Movie's city its waits for a VU1 program averaged ~54 us: past 20 us it slept,
+							// so the VU thread (the bottleneck there) paid a kernel semaphore signal at the end of
+							// ~13,000 programs a second to wake it, and the GS thread then lost the wake-up latency.
+							// /data/PS4SX2/vm-gs-short-spin restores 20 us. Needs proper testing.
+#if defined(PCSX2_PS4_VM_BOOT)
+							static const u32 s_gs_vu_spin_ns = access("/data/PS4SX2/vm-gs-short-spin", F_OK) == 0 ? 20000u : 250000u;
+#else
+							static constexpr u32 s_gs_vu_spin_ns = 20000u;
+#endif
+							for (u32 waited = 0; waited < s_gs_vu_spin_ns && got == 0;)
 							{
 								waited += ShortSpin();
 								got = vu1Thread.semaXGkick.TryWaitAll();

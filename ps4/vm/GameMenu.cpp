@@ -2081,6 +2081,7 @@ namespace PS4GameMenu
 			const unsigned upscale = menu_state.upscale;
 			const unsigned aspect = menu_state.aspect;
 			const bool show_performance_overlay = menu_state.show_overlay;
+			const unsigned quick_slot = menu_state.quick_slot;
 			ImDrawList* draw = ImGui::GetBackgroundDrawList();
 			ImFont* font = ImGui::GetFont();
 			const ImVec2 size = ImGui::GetIO().DisplaySize;
@@ -2122,13 +2123,16 @@ namespace PS4GameMenu
 					tone == InGameToneGood ? IM_COL32(112, 230, 140, 255) :
 					tone == InGameToneError ? IM_COL32(255, 120, 110, 255) : muted;
 			};
+			char quick_save_label[64], quick_load_label[64];
+			std::snprintf(quick_save_label, sizeof(quick_save_label), "Guardado rápido:  < Ranura %u >", quick_slot);
+			std::snprintf(quick_load_label, sizeof(quick_load_label), "Carga rápida:  < Ranura %u >", quick_slot);
 			labels[InGameRowResume] = "Continuar";
 			descriptions[InGameRowResume] = "Sigue jugando desde este mismo momento";
-			labels[InGameRowQuickSave] = "Guardado rápido";
+			labels[InGameRowQuickSave] = quick_save_label;
 			descriptions[InGameRowQuickSave] = s_quick_save_text.empty() ?
 				"Guarda la partida en este punto exacto (aparte de la memory card)" : s_quick_save_text.c_str();
 			description_colors[InGameRowQuickSave] = tone_color(s_quick_save_tone);
-			labels[InGameRowQuickLoad] = "Carga rápida";
+			labels[InGameRowQuickLoad] = quick_load_label;
 			descriptions[InGameRowQuickLoad] = s_quick_load_text.empty() ?
 				"Vuelve al último guardado rápido de este juego" : s_quick_load_text.c_str();
 			description_colors[InGameRowQuickLoad] = tone_color(s_quick_load_tone);
@@ -2217,7 +2221,7 @@ namespace PS4GameMenu
 					draw->AddText(font, 20.0f * scale, point(1580, y + 25), selected ? white : muted, tag);
 			}
 			char hint[128];
-			std::snprintf(hint, sizeof(hint), "Izquierda/Derecha: cambiar valor   |   Resolución: de 1x a %ux", max_upscale);
+			std::snprintf(hint, sizeof(hint), "Izquierda/Derecha: cambiar valor o ranura (1-3)   |   Resolución: de 1x a %ux", max_upscale);
 			draw->AddText(font, 17.0f * scale, point(138, 832), muted, hint);
 			draw->AddText(font, 17.0f * scale, point(138, 858), muted, "1x recomendado en PS4 normal: 2x o más puede bajar mucho los FPS (3x-4x solo para PS4 Pro).");
 			draw->AddText(font, 17.0f * scale, point(138, 884), muted,
@@ -2494,10 +2498,10 @@ namespace PS4GameMenu
 	}
 
 	void SetInGameMenu(bool visible, unsigned selected, unsigned upscale, unsigned max_upscale, unsigned aspect,
-		bool show_performance_overlay)
+		bool show_performance_overlay, unsigned quick_slot)
 	{
 		const unsigned state = PackInGameMenuState({visible, selected, upscale, max_upscale, aspect,
-			show_performance_overlay});
+			show_performance_overlay, quick_slot});
 		s_in_game_state.store(state, std::memory_order_release);
 		// Paused emulation produces no VSync. Queue the redraw on the GS thread
 		// so every value change is visible immediately in the panel.

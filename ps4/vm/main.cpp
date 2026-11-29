@@ -161,6 +161,7 @@ static unsigned s_game_aspect = 1;
 static bool s_game_show_performance_overlay = true;
 static u32 s_game_menu_direction = 0;
 static double s_game_menu_next_repeat = 0.0;
+static unsigned s_quick_slot = 1; // quick save/load slot chosen in the pause panel (1..3)
 static std::atomic<bool> s_return_to_main_menu{false};
 static Common::Timer s_run_timer;
 static double s_last_log = -5.0;
@@ -1210,7 +1211,7 @@ static void ReadGameResolution()
 static void PublishGameMenu()
 {
 	PS4GameMenu::SetInGameMenu(s_game_menu_open, s_game_menu_selection, s_game_upscale, s_max_game_upscale,
-		s_game_aspect, s_game_show_performance_overlay);
+		s_game_aspect, s_game_show_performance_overlay, s_quick_slot);
 }
 
 namespace ImGuiManager
@@ -1249,7 +1250,6 @@ enum QuickStateRequest : int
 	QuickStateSave,
 	QuickStateLoad,
 };
-static constexpr s32 QUICK_STATE_SLOT = 1;
 static QuickStateRequest s_quick_state_request = QuickStateNone;
 static std::string s_quick_save_line;
 static std::string s_quick_load_line;
@@ -1262,7 +1262,7 @@ static std::string QuickStatePath()
 	const std::string serial = VMManager::GetDiscSerial();
 	if (serial.empty())
 		return {};
-	return VMManager::GetSaveStateFileName(serial.c_str(), VMManager::GetDiscCRC(), QUICK_STATE_SLOT);
+	return VMManager::GetSaveStateFileName(serial.c_str(), VMManager::GetDiscCRC(), static_cast<s32>(s_quick_slot));
 }
 
 static void DescribeQuickStateFile()
@@ -1277,7 +1277,7 @@ static void DescribeQuickStateFile()
 	}
 	if (!FileSystem::StatFile(path.c_str(), &sd))
 	{
-		s_quick_load_line = "Todavía no hay ningún guardado rápido de este juego";
+		s_quick_load_line = "Esta ranura está vacía";
 		return;
 	}
 	const long long age = std::max<long long>(0, static_cast<long long>(std::time(nullptr) - sd.ModificationTime));
@@ -1291,7 +1291,7 @@ static void DescribeQuickStateFile()
 	else
 		std::snprintf(when, sizeof(when), "hace %lld días", age / 86400);
 	char line[160];
-	std::snprintf(line, sizeof(line), "Vuelve al último guardado rápido (%s)", when);
+	std::snprintf(line, sizeof(line), "Vuelve al guardado de esta ranura (%s)", when);
 	s_quick_load_line = line;
 }
 
@@ -1337,7 +1337,7 @@ static void QueueQuickState(QuickStateRequest kind)
 	}
 	if (kind == QuickStateLoad && !FileSystem::FileExists(path.c_str()))
 	{
-		SetQuickRowLine(kind, "No hay ningún guardado rápido que cargar. Usa antes Guardado rápido",
+		SetQuickRowLine(kind, "Esta ranura está vacía. Elige otra con Izquierda/Derecha o guarda antes en ella",
 			PS4GameMenu::InGameToneError);
 		return;
 	}
@@ -1349,7 +1349,7 @@ static void QueueQuickState(QuickStateRequest kind)
 			PS4GameMenu::InGameToneError);
 		return;
 	}
-	ProbeLog("Quick %s: queued for slot %d (%s)\n", kind == QuickStateSave ? "save" : "load", QUICK_STATE_SLOT, path.c_str());
+	ProbeLog("Quick %s: queued for slot %d (%s)\n", kind == QuickStateSave ? "save" : "load", static_cast<int>(s_quick_slot), path.c_str());
 	// The panel is redrawn with the "working" line before the paused loop
 	// starts the (blocking) save or load.
 	SetQuickRowLine(kind, kind == QuickStateSave ? "Guardando..." : "Cargando...", PS4GameMenu::InGameToneBusy);
@@ -1376,7 +1376,7 @@ static void RunQuickStateRequest()
 		std::string failure;
 		// zip_on_thread=false: the panel is paused anyway, and a synchronous
 		// write means "saved" is only shown once the file is complete.
-		VMManager::SaveStateToSlot(QUICK_STATE_SLOT, false, [&failed, &failure](const std::string& message) {
+		VMManager::SaveStateToSlot(static_cast<int>(s_quick_slot), false, [&failed, &failure](const std::string& message) {
 			failed = true;
 			failure = message;
 		});
@@ -1388,11 +1388,11 @@ static void RunQuickStateRequest()
 		}
 		if (failed)
 		{
-			ProbeLog("Quick save: slot %d FAILED after %.0f ms: %s\n", QUICK_STATE_SLOT, elapsed_ms(), failure.c_str());
+			ProbeLog("Quick save: slot %d FAILED after %.0f ms: %s\n", static_cast<int>(s_quick_slot), elapsed_ms(), failure.c_str());
 			SetQuickRowLine(QuickStateSave, "No se pudo guardar: " + failure, PS4GameMenu::InGameToneError);
 			return;
 		}
-		ProbeLog("Quick save: slot %d written to %s (%lld bytes) in %.0f ms\n", QUICK_STATE_SLOT, path.c_str(),
+		ProbeLog("Quick save: slot %d written to %s (%lld bytes) in %.0f ms\n", static_cast<int>(s_quick_slot), path.c_str(),
 			static_cast<long long>(sd.Size), elapsed_ms());
 		DescribeQuickStateFile();
 		SetQuickRowLine(QuickStateSave, "Partida guardada. Pulsa Círculo para seguir jugando", PS4GameMenu::InGameToneGood);
@@ -1422,10 +1422,10 @@ static void RunQuickStateRequest()
 	ProbeLog("Quick load: return point written to %s in %.0f ms\n", undo_path.c_str(), elapsed_ms());
 
 	Error error;
-	if (!VMManager::LoadStateFromSlot(QUICK_STATE_SLOT, false, &error))
+	if (!VMManager::LoadStateFromSlot(static_cast<int>(s_quick_slot), false, &error))
 	{
 		const std::string reason = error.GetDescription();
-		ProbeLog("Quick load: slot %d FAILED after %.0f ms: %s\n", QUICK_STATE_SLOT, elapsed_ms(), reason.c_str());
+		ProbeLog("Quick load: slot %d FAILED after %.0f ms: %s\n", static_cast<int>(s_quick_slot), elapsed_ms(), reason.c_str());
 		Error undo_error;
 		const bool restored = VMManager::LoadState(undo_path.c_str(), &undo_error);
 		ProbeLog("Quick load: return point %s%s%s\n", restored ? "restored" : "FAILED to restore: ",
@@ -1439,7 +1439,7 @@ static void RunQuickStateRequest()
 		return;
 	}
 	FileSystem::DeleteFilePath(undo_path.c_str());
-	ProbeLog("Quick load: slot %d loaded from %s in %.0f ms; resuming\n", QUICK_STATE_SLOT, path.c_str(), elapsed_ms());
+	ProbeLog("Quick load: slot %d loaded from %s in %.0f ms; resuming\n", static_cast<int>(s_quick_slot), path.c_str(), elapsed_ms());
 	// The guest clock jumped to the saved cycle count; restart the per-second
 	// counters from it instead of reporting one bogus interval.
 	s_last_ee_cycle = cpuRegs.cycle;
@@ -1747,6 +1747,16 @@ void VMHostPoll()
 				s_game_menu_selection = s_game_menu_selection == 0 ? PS4GameMenu::InGameRowCount - 1 : s_game_menu_selection - 1;
 			else if (navigation == ORBIS_PAD_BUTTON_DOWN)
 				s_game_menu_selection = (s_game_menu_selection + 1) % PS4GameMenu::InGameRowCount;
+			else if (quick_row)
+			{
+				// Left/Right choose the quick save slot (shared by both rows); the lines under them follow it.
+				const unsigned count = PS4GameMenu::InGameQuickSlots;
+				s_quick_slot = navigation == ORBIS_PAD_BUTTON_LEFT ? (s_quick_slot + count - 2) % count + 1 : s_quick_slot % count + 1;
+				s_quick_save_line.clear();
+				s_quick_save_tone = PS4GameMenu::InGameToneNormal;
+				DescribeQuickStateFile();
+				PublishQuickStateText();
+			}
 			else if (adjustable_row)
 			{
 				const int delta = navigation == ORBIS_PAD_BUTTON_LEFT ? -1 : 1;
@@ -2477,6 +2487,7 @@ static void* RunVM(void*)
 		s_blocked_pad_buttons = ~u32{0}; // Consume any launcher button still held.
 		s_menu_chord_latched = s_game_menu_open = false;
 		s_game_menu_selection = 0;
+		s_quick_slot = 1;
 		ProbeLog("Controller: OPTIONS=PS2 Start, touchpad=PS2 Select, L3+R3=emulator menu\n");
 		if (s_use_vulkan_selector)
 		{
