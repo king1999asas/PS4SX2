@@ -157,6 +157,7 @@ namespace PS4GameMenu
 		// them through RunOnGSThread (SetInGameQuickStateText).
 		std::string s_quick_save_text;
 		std::string s_quick_load_text;
+		std::string s_in_game_title; // GS thread only (SetInGameTitle)
 		unsigned s_quick_save_tone = 0;
 		unsigned s_quick_load_tone = 0;
 		std::string s_status;
@@ -2082,6 +2083,7 @@ namespace PS4GameMenu
 			const unsigned aspect = menu_state.aspect;
 			const bool show_performance_overlay = menu_state.show_overlay;
 			const unsigned quick_slot = menu_state.quick_slot;
+			const bool reset_armed = menu_state.reset_armed;
 			ImDrawList* draw = ImGui::GetBackgroundDrawList();
 			ImFont* font = ImGui::GetFont();
 			const ImVec2 size = ImGui::GetIO().DisplaySize;
@@ -2104,6 +2106,21 @@ namespace PS4GameMenu
 			image("status_controle", 126, 82, 40, 34);
 			draw->AddText(font, 34.0f * scale, point(196, 82), white, "Menú del emulador");
 			draw->AddText(font, 18.0f * scale, point(138, 177), muted, "JUEGO EN PAUSA");
+			if (!s_in_game_title.empty())
+			{
+				// The game's name at the header's right end, cut with "..." when it would reach the title.
+				std::string title = s_in_game_title;
+				const auto width = [&](const std::string& t) { return font->CalcTextSizeA(24.0f * scale, FLT_MAX, 0.0f, t.c_str()).x / scale; };
+				while (title.size() > 4 && width(title) > 1000.0f)
+				{
+					title.pop_back();
+					while (!title.empty() && (static_cast<unsigned char>(title.back()) & 0xC0) == 0x80)
+						title.pop_back(); // never cut a UTF-8 character in half
+				}
+				if (title != s_in_game_title)
+					title += "...";
+				draw->AddText(font, 24.0f * scale, point(1800.0f - width(title), 92), IM_COL32(190, 214, 236, 255), title.c_str());
+			}
 			char resolution[96];
 			std::snprintf(resolution, sizeof(resolution), "Resolución interna:  < %ux >%s", upscale,
 				upscale == 1 ? "  (nativa, recomendado)" : "  (baja los FPS)");
@@ -2142,6 +2159,10 @@ namespace PS4GameMenu
 			descriptions[InGameRowAspect] = "Forma de la imagen en pantalla";
 			labels[InGameRowOverlay] = performance_label;
 			descriptions[InGameRowOverlay] = "Muestra u oculta FPS, velocidad y tiempos; L1 captura el código VU1";
+			labels[InGameRowReset] = "Reiniciar juego";
+			descriptions[InGameRowReset] = reset_armed ? "Pulsa X otra vez para reiniciar. Lo que no hayas guardado se pierde" :
+				"Vuelve a empezar el juego desde el arranque";
+			description_colors[InGameRowReset] = reset_armed ? tone_color(InGameToneError) : muted;
 			labels[InGameRowMainMenu] = "Volver a la biblioteca";
 			descriptions[InGameRowMainMenu] = "Cierra el juego y vuelve a la lista de juegos de PS4SX2";
 			labels[InGameRowExit] = "Salir de PS4SX2";
@@ -2149,8 +2170,8 @@ namespace PS4GameMenu
 			const auto draw_option_icon = [&](unsigned row, float cx, float cy, bool selected) {
 				const ImU32 icon_bg = selected ? IM_COL32(34, 127, 214, 255) : IM_COL32(16, 55, 86, 255);
 				const ImU32 icon_line = selected ? IM_COL32(231, 247, 255, 255) : IM_COL32(155, 204, 235, 255);
-				draw->AddCircleFilled(point(cx, cy), 27.0f * scale, icon_bg, 32);
-				draw->AddCircle(point(cx, cy), 27.0f * scale, selected ? accent : IM_COL32(49, 111, 155, 255), 32, 1.5f * scale);
+				draw->AddCircleFilled(point(cx, cy), 25.0f * scale, icon_bg, 32);
+				draw->AddCircle(point(cx, cy), 25.0f * scale, selected ? accent : IM_COL32(49, 111, 155, 255), 32, 1.5f * scale);
 				if (row == InGameRowResume)
 				{
 					draw->AddTriangleFilled(point(cx - 7, cy - 11), point(cx - 7, cy + 11), point(cx + 13, cy), icon_line);
@@ -2188,6 +2209,14 @@ namespace PS4GameMenu
 					draw->AddLine(point(cx - 9, cy), point(cx + 9, cy), icon_line, 2 * scale);
 					draw->AddCircle(point(cx, cy), 4 * scale, icon_line, 16, 2 * scale);
 				}
+				else if (row == InGameRowReset)
+				{
+					draw->PathArcTo(point(cx, cy), 12.0f * scale, -0.6f, 4.4f, 20);
+					draw->PathStroke(icon_line, 0, 3.0f * scale);
+					// Arrow head at the arc's open end (angle -0.6 rad, about 1 o'clock).
+					const float ax = cx + 12.0f * 0.825f, ay = cy - 12.0f * 0.565f;
+					draw->AddTriangleFilled(point(ax - 6, ay - 4), point(ax + 6, ay - 3), point(ax + 1, ay + 6), icon_line);
+				}
 				else if (row == InGameRowMainMenu)
 				{
 					draw->AddLine(point(cx - 12, cy), point(cx + 10, cy), icon_line, 3 * scale);
@@ -2200,31 +2229,32 @@ namespace PS4GameMenu
 					draw->AddLine(point(cx + 10, cy - 12), point(cx - 10, cy + 12), icon_line, 3 * scale);
 				}
 			};
-			// Eight rows: 76 px apart, 72 px tall, from y=204 to y=808.
+			// Nine rows: 70 px apart, 66 px tall, from y=204 to y=830.
+			static_assert(InGameRowCount == 9, "the pause panel's layout fits nine rows");
 			for (unsigned row = 0; row < InGameRowCount; row++)
 			{
-				const float y = 204.0f + row * 76.0f;
+				const float y = 204.0f + row * 70.0f;
 				const bool selected = selected_row == row;
-				draw->AddRectFilled(point(112, y), point(1808, y + 72),
+				draw->AddRectFilled(point(112, y), point(1808, y + 66),
 					selected ? IM_COL32(20, 77, 125, 255) : IM_COL32(11, 33, 52, 255), 10.0f * scale);
 				if (selected)
-					draw->AddRect(point(112, y), point(1808, y + 72), accent, 10.0f * scale, 2.0f * scale, 0);
-				draw_option_icon(row, 168, y + 36, selected);
-				draw->AddText(font, 26.0f * scale, point(226, y + 12), white, labels[row]);
-				draw->AddText(font, 16.0f * scale, point(226, y + 46), description_colors[row], descriptions[row]);
+					draw->AddRect(point(112, y), point(1808, y + 66), accent, 10.0f * scale, 2.0f * scale, 0);
+				draw_option_icon(row, 168, y + 33, selected);
+				draw->AddText(font, 26.0f * scale, point(226, y + 9), white, labels[row]);
+				draw->AddText(font, 16.0f * scale, point(226, y + 42), description_colors[row], descriptions[row]);
 				const char* tag = row == InGameRowResolution ? "AJUSTAR" :
 					row == InGameRowAspect ? "ELEGIR" :
 					row == InGameRowOverlay ? "CAMBIAR" :
 					row == InGameRowQuickSave ? "GUARDAR" :
 					row == InGameRowQuickLoad ? "CARGAR" : nullptr;
 				if (tag)
-					draw->AddText(font, 20.0f * scale, point(1580, y + 25), selected ? white : muted, tag);
+					draw->AddText(font, 20.0f * scale, point(1580, y + 22), selected ? white : muted, tag);
 			}
 			char hint[128];
 			std::snprintf(hint, sizeof(hint), "Izquierda/Derecha: cambiar valor o ranura (1-3)   |   Resolución: de 1x a %ux", max_upscale);
-			draw->AddText(font, 17.0f * scale, point(138, 832), muted, hint);
-			draw->AddText(font, 17.0f * scale, point(138, 858), muted, "1x recomendado en PS4 normal: 2x o más puede bajar mucho los FPS (3x-4x solo para PS4 Pro).");
-			draw->AddText(font, 17.0f * scale, point(138, 884), muted,
+			draw->AddText(font, 17.0f * scale, point(138, 850), muted, hint);
+			draw->AddText(font, 17.0f * scale, point(138, 875), muted, "1x recomendado en PS4 normal: 2x o más puede bajar mucho los FPS (3x-4x solo para PS4 Pro).");
+			draw->AddText(font, 17.0f * scale, point(138, 900), muted,
 				"Arriba/Abajo: elegir   Izquierda/Derecha: cambiar   X: aceptar   L1 en Datos de rendimiento: capturar VU1   Círculo: continuar");
 			image("controle_x", 1480, 950, 30, 30);
 			draw->AddText(font, 20.0f * scale, point(1524, 955), white, "Aceptar");
@@ -2498,16 +2528,22 @@ namespace PS4GameMenu
 	}
 
 	void SetInGameMenu(bool visible, unsigned selected, unsigned upscale, unsigned max_upscale, unsigned aspect,
-		bool show_performance_overlay, unsigned quick_slot)
+		bool show_performance_overlay, unsigned quick_slot, bool reset_armed)
 	{
 		const unsigned state = PackInGameMenuState({visible, selected, upscale, max_upscale, aspect,
-			show_performance_overlay, quick_slot});
+			show_performance_overlay, quick_slot, reset_armed});
 		s_in_game_state.store(state, std::memory_order_release);
 		// Paused emulation produces no VSync. Queue the redraw on the GS thread
 		// so every value change is visible immediately in the panel.
 		MTGS::RunOnGSThread([]() {
 			GSPresentCurrentFrame();
 		});
+		MTGS::WaitGS(false);
+	}
+
+	void SetInGameTitle(std::string title)
+	{
+		MTGS::RunOnGSThread([title = std::move(title)]() { s_in_game_title = title; });
 		MTGS::WaitGS(false);
 	}
 

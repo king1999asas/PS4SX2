@@ -162,6 +162,8 @@ static bool s_game_show_performance_overlay = true;
 static u32 s_game_menu_direction = 0;
 static double s_game_menu_next_repeat = 0.0;
 static unsigned s_quick_slot = 1; // quick save/load slot chosen in the pause panel (1..3)
+static bool s_reset_armed = false; // "Reiniciar juego" pressed once; the next X resets
+static bool s_reset_request = false; // run by the paused loop (RunQuickStateRequest)
 static std::atomic<bool> s_return_to_main_menu{false};
 static Common::Timer s_run_timer;
 static double s_last_log = -5.0;
@@ -1211,7 +1213,7 @@ static void ReadGameResolution()
 static void PublishGameMenu()
 {
 	PS4GameMenu::SetInGameMenu(s_game_menu_open, s_game_menu_selection, s_game_upscale, s_max_game_upscale,
-		s_game_aspect, s_game_show_performance_overlay, s_quick_slot);
+		s_game_aspect, s_game_show_performance_overlay, s_quick_slot, s_reset_armed);
 }
 
 namespace ImGuiManager
@@ -1356,8 +1358,37 @@ static void QueueQuickState(QuickStateRequest kind)
 	s_quick_state_request = kind;
 }
 
+// (AI-assisted) "Reiniciar juego": VMManager::Reset() with the VM paused, outside Execute (as
+// PCSX2's own reset path does when paused), then the game resumes from its boot.
+static void RunResetRequest()
+{
+	if (!s_reset_request)
+		return;
+	s_reset_request = false;
+	s_reset_armed = false;
+	if (!s_game_menu_open || VMManager::GetState() != VMState::Paused)
+		return;
+	if (MemcardBusy::IsBusy())
+	{
+		ProbeLog("Game reset: refused, the memory card is busy\n");
+		PublishGameMenu();
+		return;
+	}
+	ProbeLog("Game reset: requested from the pause panel\n");
+	VMManager::Reset();
+	s_last_ee_cycle = cpuRegs.cycle;
+	s_host_poll_gate.Reset();
+	s_game_menu_open = false;
+	s_game_menu_direction = 0;
+	s_blocked_pad_buttons |= s_previous_host_buttons; // the X that confirmed must not reach the game
+	PS4GameMenu::SetInGameMenu(false, 0);
+	VMManager::SetPaused(false);
+	ProbeLog("Game reset: done, resuming\n");
+}
+
 static void RunQuickStateRequest()
 {
+	RunResetRequest();
 	const QuickStateRequest request = s_quick_state_request;
 	if (request == QuickStateNone)
 		return;
@@ -1664,6 +1695,7 @@ void VMHostPoll()
 			MTGS::GetCurrentVsyncQueueSize());
 		ProbeLog("pause step: PublishGameMenu begin\n");
 		ResetQuickStateText();
+		s_reset_armed = s_reset_request = false;
 		PublishGameMenu();
 		SessionSummary::Mark();
 		ProbeLog("Emulator menu: opened with L3+R3 total_ms=%.2f verbose=%d\n",
@@ -1673,7 +1705,7 @@ void VMHostPoll()
 	if (!s_game_menu_open)
 		return;
 	// A quick save or load is queued: ignore the pad until the paused loop has run it.
-	if (s_quick_state_request != QuickStateNone)
+	if (s_quick_state_request != QuickStateNone || s_reset_request)
 		return;
 
 	const bool cancel = (pressed & ORBIS_PAD_BUTTON_CIRCLE) != 0 || chord_edge;
@@ -1682,6 +1714,7 @@ void VMHostPoll()
 	const bool adjustable_row = row == PS4GameMenu::InGameRowResolution || row == PS4GameMenu::InGameRowAspect ||
 		row == PS4GameMenu::InGameRowOverlay;
 	const bool quick_row = row == PS4GameMenu::InGameRowQuickSave || row == PS4GameMenu::InGameRowQuickLoad;
+	const bool reset_row = row == PS4GameMenu::InGameRowReset;
 #if defined(PCSX2_PS4_VM_BOOT_JIT)
 	// Queue a VU1 recompiler snapshot from the paused menu's diagnostic action.
 	// The MTVU worker takes it at the next program boundary; file I/O stays off
@@ -1693,7 +1726,7 @@ void VMHostPoll()
 		return;
 	}
 #endif
-	if (cancel || (confirm && !adjustable_row && !quick_row))
+	if (cancel || (confirm && !adjustable_row && !quick_row && !reset_row))
 	{
 		s_game_menu_open = false;
 		s_blocked_pad_buttons |= raw;
@@ -1717,6 +1750,18 @@ void VMHostPoll()
 	}
 	else
 	{
+		if (confirm && reset_row)
+		{
+			// First X arms it (the row turns red and says what is lost), the second one resets.
+			if (s_reset_armed)
+				s_reset_request = true;
+			else
+				s_reset_armed = true;
+			ProbeLog("Game reset: %s\n", s_reset_request ? "confirmed" : "asked once, waiting for a second X");
+			PublishGameMenu();
+			s_game_menu_direction = 0;
+			return;
+		}
 		if (confirm && quick_row)
 		{
 			QueueQuickState(row == PS4GameMenu::InGameRowQuickSave ? QuickStateSave : QuickStateLoad);
@@ -1743,6 +1788,8 @@ void VMHostPoll()
 		if (navigation && (navigation != s_game_menu_direction || elapsed >= s_game_menu_next_repeat))
 		{
 			s_game_menu_next_repeat = elapsed + (navigation == s_game_menu_direction ? 0.12 : 0.35);
+			if (navigation == ORBIS_PAD_BUTTON_UP || navigation == ORBIS_PAD_BUTTON_DOWN)
+				s_reset_armed = false;
 			if (navigation == ORBIS_PAD_BUTTON_UP)
 				s_game_menu_selection = s_game_menu_selection == 0 ? PS4GameMenu::InGameRowCount - 1 : s_game_menu_selection - 1;
 			else if (navigation == ORBIS_PAD_BUTTON_DOWN)
@@ -2494,6 +2541,24 @@ static void* RunVM(void*)
 			PS4GameMenu::ShowLoading(100, "Listo");
 			Threading::Sleep(50);
 			PS4GameMenu::HideLoading();
+		}
+		{
+			// The pause panel's header: the game's file name without folder or extension, as the
+			// library lists it.
+			std::string title;
+			if (boot.filename.empty())
+				title = "Menú del sistema PS2";
+			else if (boot.filename == PS4Disc::DevicePath)
+				title = "DVD de PS2";
+			else
+			{
+				const size_t slash = boot.filename.find_last_of("/\\");
+				title = slash == std::string::npos ? boot.filename : boot.filename.substr(slash + 1);
+				const size_t dot = title.find_last_of('.');
+				if (dot != std::string::npos && dot > 0)
+					title.resize(dot);
+			}
+			PS4GameMenu::SetInGameTitle(std::move(title));
 		}
 		VMManager::SetPaused(false);
 		s_game_session = true;

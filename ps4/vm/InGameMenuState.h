@@ -17,6 +17,7 @@ namespace PS4GameMenu
 		InGameRowResolution,
 		InGameRowAspect,
 		InGameRowOverlay,
+		InGameRowReset,
 		InGameRowMainMenu,
 		InGameRowExit,
 		InGameRowCount,
@@ -40,6 +41,7 @@ namespace PS4GameMenu
 		unsigned aspect;
 		bool show_overlay;
 		unsigned quick_slot; // 1..3, shared by quick save and quick load
+		bool reset_armed;    // "Reiniciar juego" pressed once: the next X resets
 	};
 	constexpr unsigned InGameQuickSlots = 3;
 
@@ -53,7 +55,8 @@ namespace PS4GameMenu
 			(limit << 12) |
 			(std::min(value.aspect, 4u) << 16) |
 			(value.show_overlay ? (1u << 20) : 0u) |
-			(std::clamp(value.quick_slot, 1u, InGameQuickSlots) << 21);
+			(std::clamp(value.quick_slot, 1u, InGameQuickSlots) << 21) |
+			(value.reset_armed ? (1u << 23) : 0u);
 	}
 
 	constexpr InGameMenuState UnpackInGameMenuState(std::uint32_t value)
@@ -65,6 +68,6 @@ namespace PS4GameMenu
 		return {selection != 0, selection ? std::min(selection - 1u, InGameRowCount - 1u) : 0u,
 			std::clamp((value >> 8) & 0x0fu, 1u, limit), limit,
 			std::min((value >> 16) & 0x0fu, 4u), (value & (1u << 20)) != 0,
-			std::clamp((value >> 21) & 0x03u, 1u, InGameQuickSlots)};
+			std::clamp((value >> 21) & 0x03u, 1u, InGameQuickSlots), (value & (1u << 23)) != 0};
 	}
 } // namespace PS4GameMenu
