@@ -44,11 +44,14 @@ struct alignas(64) OrbisTidCache
 	// (AI-assisted) PS4: RotateThreadReadyQueue spins (OrbisYieldFastForward below).
 	bool yield_pending = false; // a RotateThreadReadyQueue (0x2b) SYSCALL is about to raise its exception
 	bool ex_yield = false; // the exception in flight is that call
+	bool ex_short = false; // and it came within YieldSpinCycles of the last yield's return, from the same call
 	bool yield_ff = false; // the event test right after this ERET fast-forwards
-	u32 yield_pc = 0; // where the last yield that kept its thread returned to
-	u32 yield_sp = 0; // and that thread's stack pointer
+	bool yield_ret_valid = false; // the last yield returned to a thread waiting in a yield (yield_pc)
+	u8 streak_count = 0; // threads (stack pointers) seen in the current run of quick yields
+	u32 yield_pc = 0; // where the last yield returned to (the call + 4)
+	u32 streak_sps[8] = {};
 	u64 ex_cycle = 0; // cpuRegs.cycle at the exception entry
-	u64 yield_cycle = 0; // cpuRegs.cycle when that yield returned (or after its fast-forward)
+	u64 yield_cycle = 0; // cpuRegs.cycle when the last yield returned (or after its fast-forward)
 	u64 yield_ff_seq = 0; // seq right after that ERET: no exception may come before the event test
 	u64 expected = 0;
 };
@@ -57,19 +60,22 @@ extern OrbisTidCache g_orbis_tid;
 #if defined(PCSX2_PS4_VM_BOOT)
 // (AI-assisted) PS4, "Atajos del kernel" (main.cpp; on unless /data/PS4SX2/vm-no-kernel-hle).
 //
-// A thread that waits by calling RotateThreadReadyQueue in a loop (KH2's prologue video: ~160,000 calls a
-// second, 2/3 of the EE's time with two event tests per call) gives the CPU away only to threads of its own
-// priority. When the kernel hands it back the CPU at once (the ERET returns to the call, same stack: no
-// other thread of that priority was ready) and it calls again within YieldSpinCycles, nothing it waits for
-// can change before the next event: interrupts, DMA, the IOP, the VUs and lower-priority threads all
-// advance with the scheduled events. So, as the recompiler's wait loop detection does for loops that only
-// read (EmuConfig.Speedhacks.WaitLoop, upstream), the event test that follows its ERET moves cpuRegs.cycle
-// to the next event (at most eeWaitCycles, 3072, on). The loop runs fewer times per emulated second and
-// finds the same state; a loop that works between its yields (more than YieldSpinCycles) keeps its pace.
-// Needs proper testing.
+// Threads that wait by calling RotateThreadReadyQueue in a loop (KH2's prologue video: ~150,000 calls a
+// second, 2/3 of the EE's time with two event tests per call) give the CPU only to each other: the threads
+// of their own priority. PKG-86 caught one thread getting the CPU straight back; KH2 has several taking
+// turns (none kept it). Here a yield is quick when it comes within YieldSpinCycles of the previous yield's
+// return, from the same call: the thread got the CPU and gave it away again at once. Once every thread of
+// the round has done that (a thread seen again in a run of quick yields, the same thread included), none
+// of them works between its yields and nothing they wait for can change before the next event:
+// interrupts, DMA, the IOP, the VUs and lower-priority threads all advance with the scheduled events. So,
+// as the recompiler's wait loop detection does for loops that only read (EmuConfig.Speedhacks.WaitLoop,
+// upstream), the event test that follows each such ERET moves cpuRegs.cycle to the next event (at most
+// eeWaitCycles, 3072, on). The loops run fewer times per emulated second and find the same state. A slow
+// yield (a thread that worked) or any other exception in between starts the run again. Needs proper testing.
 extern bool g_ps4_yield_ff;
-extern u64 g_ps4_yield_calls, g_ps4_yield_kept, g_ps4_yield_spins, g_ps4_yield_ffs, g_ps4_yield_ff_cycles;
-static constexpr u64 YieldSpinCycles = 4096;
+extern u64 g_ps4_yield_calls, g_ps4_yield_kept, g_ps4_yield_switched, g_ps4_yield_spins, g_ps4_yield_ffs,
+	g_ps4_yield_ff_cycles;
+static constexpr u64 YieldSpinCycles = 2048;
 #endif
 
 // SYSCALL 0x2f, before the exception: true when answered here (the caller returns without raising it).
@@ -105,6 +111,8 @@ static __fi void OrbisTidException(u32 bd)
 	t.ex_yield = t.yield_pending;
 	t.yield_pending = false;
 	t.ex_cycle = cpuRegs.cycle;
+	t.ex_short = t.ex_yield && t.yield_ret_valid && cpuRegs.pc + 4 == t.yield_pc && t.ex_cycle >= t.yield_cycle &&
+	             t.ex_cycle - t.yield_cycle < YieldSpinCycles;
 #endif
 }
 
@@ -114,6 +122,10 @@ static __fi void OrbisTidEret()
 	OrbisTidCache& t = g_orbis_tid;
 	const bool same_thread = t.ex_seq != 0 && t.ex_seq == t.seq &&
 		(cpuRegs.pc == t.ex_pc || cpuRegs.pc == t.ex_pc + 4) && cpuRegs.GPR.n.sp.UL[0] == t.ex_sp;
+#if defined(PCSX2_PS4_VM_BOOT)
+	// A yield's ERET with no other exception in between, to a thread waiting at the same call (itself or another).
+	const bool yield_return = t.ex_yield && t.ex_seq != 0 && t.ex_seq == t.seq && cpuRegs.pc == t.ex_pc + 4;
+#endif
 	const bool held = t.valid_seq == t.ex_seq - 1; // valid just before that exception
 	t.seq++;
 	if (same_thread)
@@ -132,18 +144,28 @@ static __fi void OrbisTidEret()
 		}
 		else if (held)
 			t.valid_seq = t.seq;
+	}
 #if defined(PCSX2_PS4_VM_BOOT)
-		if (t.ex_yield)
+	if (t.ex_yield)
+	{
+		if (!yield_return)
 		{
-			// The yield kept its thread. A spin: the same call site and thread, again within YieldSpinCycles.
-			g_ps4_yield_kept++;
+			t.yield_ret_valid = false;
+			t.streak_count = 0;
+		}
+		else
+		{
+			if (same_thread)
+				g_ps4_yield_kept++;
+			else
+				g_ps4_yield_switched++;
 			const u32 sp = cpuRegs.GPR.n.sp.UL[0];
-			const bool spin = cpuRegs.pc == t.yield_pc && sp == t.yield_sp && t.ex_cycle >= t.yield_cycle &&
-			                  t.ex_cycle - t.yield_cycle < YieldSpinCycles;
-			t.yield_pc = cpuRegs.pc;
-			t.yield_sp = sp;
-			t.yield_cycle = cpuRegs.cycle;
-			if (spin)
+			if (!t.ex_short)
+				t.streak_count = 0;
+			bool round = false;
+			for (unsigned i = 0; i < t.streak_count && !round; ++i)
+				round = t.streak_sps[i] == sp;
+			if (round)
 			{
 				g_ps4_yield_spins++;
 				if (g_ps4_yield_ff)
@@ -152,9 +174,18 @@ static __fi void OrbisTidEret()
 					t.yield_ff_seq = t.seq;
 				}
 			}
+			else
+			{
+				if (t.streak_count == sizeof(t.streak_sps) / sizeof(t.streak_sps[0]))
+					t.streak_count = 0;
+				t.streak_sps[t.streak_count++] = sp;
+			}
+			t.yield_pc = cpuRegs.pc;
+			t.yield_cycle = cpuRegs.cycle;
+			t.yield_ret_valid = true;
 		}
-#endif
 	}
+#endif
 	t.ex_seq = 0;
 	t.ex_tid = false;
 #if defined(PCSX2_PS4_VM_BOOT)

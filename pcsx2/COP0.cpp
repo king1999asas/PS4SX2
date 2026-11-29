@@ -7,6 +7,38 @@
 #include "OrbisEEHle.h" // vk-285-102
 extern u64 g_orbis_eret_block[4]; // vk-285-103 (OrbisEEDiag.cpp)
 
+#if defined(PCSX2_PS4_VM_BOOT)
+extern u64 g_ps4_status_skips; // ps4/core/OrbisCompatPS4.cpp
+// (AI-assisted) PS4, "Atajos del kernel" (g_orbis_eret_fast, main.cpp). Every syscall writes Status in the kernel
+// and ends in an ERET, and each one scheduled an event test right away (Simpsons Hit & Run: ~400,000 syscalls a
+// second, KH2's prologue video ~150,000). That event test takes an interrupt that became takeable, and steps VU0;
+// the IOP, the counters and DMA are already scheduled (eeWaitCycles at most). So it is scheduled only when it can
+// do one of those now: VU0 runs a micro program, the COP0 timer is in _cpuTestTIMR's window (Count brought up to
+// now; that test ignores IE, as here), or interrupts are enabled (EIE and IE set, EXL and ERL clear) with an INTC
+// or DMAC interrupt waiting (cpuTestINTCInts / cpuTestDMACInts's conditions). An interrupt that comes later
+// schedules its own (hwIntcIrq, hwDmacIrq, INTC_MASK and D_STAT writes, EI). The PS5 port's ERET rule
+// (vk-285-102) with the timer's actual window instead of its enable bit. Needs proper testing.
+static __fi bool OrbisEventTestNeeded()
+{
+	const u32 status = cpuRegs.CP0.n.Status.val;
+	if (VU0.VI[REG_VPU_STAT].UL & 1)
+		return true;
+	if (status & 0x8000)
+	{
+		const u32 count = cpuRegs.CP0.n.Count + static_cast<u32>(cpuRegs.cycle - cpuRegs.lastCOP0Cycle);
+		if (count >= cpuRegs.CP0.n.Compare && count < cpuRegs.CP0.n.Compare + 1000)
+			return true;
+	}
+	if ((status & 0x10007) != 0x10001)
+		return false;
+	if ((status & 0x400) && (psHu32(INTC_STAT) & psHu32(INTC_MASK)) != 0)
+		return true;
+	if ((status & 0x800) && ((psHu16(0xe012) & psHu16(0xe010)) != 0 || (psHu16(0xe010) & 0x8000) != 0))
+		return true;
+	return false;
+}
+#endif
+
 // Updates the CPU's mode of operation (either, Kernel, Supervisor, or User modes).
 // Currently the different modes are not implemented.
 // Given this function is called so much, it's commented out for now. (rama)
@@ -27,6 +59,13 @@ void WriteCP0Status(u32 value)
 {
 	COP0_UpdatePCCR();
 	cpuRegs.CP0.n.Status.val = value;
+#if defined(PCSX2_PS4_VM_BOOT)
+	if (g_orbis_eret_fast.load(std::memory_order_relaxed) && !OrbisEventTestNeeded())
+	{
+		g_ps4_status_skips++;
+		return;
+	}
+#endif
 	cpuSetNextEventDelta(4);
 }
 
@@ -682,6 +721,14 @@ cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
 		// kept each event test (INTC, DMAC, the COP0 timer's mask bit, VU0).
 		if (g_orbis_eret_fast.load(std::memory_order_relaxed))
 		{
+#if defined(PCSX2_PS4_VM_BOOT)
+			// recERET does not force the event test while this is on (iCOP0.cpp): when it is needed, now, as
+			// recBranchCall did. A yield spin's fast-forward (OrbisTidEret above) is done by that event test.
+			if (g_orbis_tid.yield_ff || OrbisEventTestNeeded())
+				cpuSetNextEventDelta(0);
+			else
+				g_orbis_eret_skips++;
+#else
 			const bool intc = (psHu32(INTC_STAT) & psHu32(INTC_MASK)) != 0;
 			const bool dmac = (psHu16(0xe012) & psHu16(0xe010)) != 0 || (psHu16(0xe010) & 0x8000) != 0;
 			const bool timer = (cpuRegs.CP0.n.Status.val & 0x8000) != 0;
@@ -694,6 +741,7 @@ cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
 				g_orbis_eret_skips++;
 			else
 				cpuSetNextEventDelta(4);
+#endif
 		}
 		else
 			cpuSetNextEventDelta(4);

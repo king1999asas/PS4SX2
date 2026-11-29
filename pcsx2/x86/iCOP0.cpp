@@ -11,6 +11,9 @@
 #include "COP0.h"
 #include "R5900OpcodeTables.h"
 #include "iR5900.h"
+#if defined(PCSX2_PS4_VM_BOOT)
+#include "OrbisEEDiag.h" // g_orbis_eret_fast
+#endif
 
 namespace Interp = R5900::Interpreter::OpcodeImpl::COP0;
 using namespace x86Emitter;
@@ -84,6 +87,16 @@ void recTLBWR() { recCall(Interp::TLBWR); }
 
 void recERET()
 {
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) "Atajos del kernel": ERET schedules the event test itself, only when it has something to do
+	// (COP0.cpp). g_orbis_eret_fast is set before the VM boots and does not change while it runs.
+	if (g_orbis_eret_fast.load(std::memory_order_relaxed))
+	{
+		recCall(Interp::ERET);
+		g_branch = 2; // indirect branch with event check
+		return;
+	}
+#endif
 	recBranchCall(Interp::ERET);
 }
 

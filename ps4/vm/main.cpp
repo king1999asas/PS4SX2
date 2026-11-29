@@ -190,9 +190,10 @@ extern std::atomic<int> g_orbis_vu1_dump_request; // MTVU.cpp
 #endif
 // (AI-assisted) "Atajos del kernel" (pcsx2/OrbisEEHle.h, ps4/core/OrbisCompatPS4.cpp).
 extern bool g_ps4_yield_ff;
-extern u64 g_ps4_yield_calls, g_ps4_yield_kept, g_ps4_yield_spins, g_ps4_yield_ffs, g_ps4_yield_ff_cycles;
-extern std::atomic<int> g_orbis_hle_tid;
-extern u64 g_orbis_tid_hits;
+extern u64 g_ps4_yield_calls, g_ps4_yield_kept, g_ps4_yield_switched, g_ps4_yield_spins, g_ps4_yield_ffs,
+	g_ps4_yield_ff_cycles, g_ps4_status_skips;
+extern std::atomic<int> g_orbis_hle_tid, g_orbis_eret_fast;
+extern u64 g_orbis_tid_hits, g_orbis_eret_skips;
 
 namespace SessionSummary
 {
@@ -1692,10 +1693,12 @@ void VMHostPoll()
 		ProbeLog("VTLB cached access sites compiled: quad_reads=%llu writes=%llu (not runtime calls)\n",
 			static_cast<unsigned long long>(g_ps4_vtlb_cached_quad_reads),
 			static_cast<unsigned long long>(g_ps4_vtlb_cached_writes));
-		ProbeLog("EE kernel shortcuts cumulative: yields=%llu kept_thread=%llu spins=%llu fast_forwards=%llu skipped_cycles=%llu thread_id_hits=%llu\n",
+		ProbeLog("EE kernel shortcuts cumulative: yields=%llu kept_thread=%llu switched=%llu spins=%llu fast_forwards=%llu skipped_cycles=%llu thread_id_hits=%llu eret_event_skips=%llu status_event_skips=%llu\n",
 			static_cast<unsigned long long>(g_ps4_yield_calls), static_cast<unsigned long long>(g_ps4_yield_kept),
-			static_cast<unsigned long long>(g_ps4_yield_spins), static_cast<unsigned long long>(g_ps4_yield_ffs),
-			static_cast<unsigned long long>(g_ps4_yield_ff_cycles), static_cast<unsigned long long>(g_orbis_tid_hits));
+			static_cast<unsigned long long>(g_ps4_yield_switched), static_cast<unsigned long long>(g_ps4_yield_spins),
+			static_cast<unsigned long long>(g_ps4_yield_ffs), static_cast<unsigned long long>(g_ps4_yield_ff_cycles),
+			static_cast<unsigned long long>(g_orbis_tid_hits), static_cast<unsigned long long>(g_orbis_eret_skips),
+			static_cast<unsigned long long>(g_ps4_status_skips));
 		ProbeLog("EE multi-block wait cumulative: blocks=%llu fast_forwards=%llu skipped_iterations=%llu\n",
 			static_cast<unsigned long long>(g_ps4_multiblock_wait_blocks),
 			static_cast<unsigned long long>(g_ps4_multiblock_wait_runs),
@@ -2287,6 +2290,18 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 		settings->SetStringList("Patches", "Enable", enabled_patches);
 #if defined(PCSX2_PS4_VM_BOOT_JIT)
 	g_ps4_skip_smc_checks = access("/data/PS4SX2/vm-skip-smc", F_OK) == 0;
+	// (AI-assisted) The per-game options are on disk only now that the library has loaded the chosen game's
+	// settings: read at start-up only (PKG-84 to 86), "JIT rápido: Seguro" and "Atajos del kernel" came from the
+	// game played before.
+	g_ps4_smc_page_protect = !g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-smc-pages", F_OK) == 0;
+	{
+		const bool shortcuts = access("/data/PS4SX2/vm-no-kernel-hle", F_OK) != 0;
+		g_ps4_yield_ff = shortcuts;
+		g_orbis_hle_tid.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
+		g_orbis_eret_fast.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
+		ProbeLog("Per-game EE options: JIT rápido %s, atajos del kernel %s\n",
+			g_ps4_skip_smc_checks ? "máximo" : g_ps4_smc_page_protect ? "seguro" : "no", shortcuts ? "sí" : "no");
+	}
 	g_ps4_bytecopy_fusion = g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-no-bytecopy-fusion", F_OK) != 0;
 	// Off by default since memory card saves started failing after it was added (PKG-35);
 	// /data/PS4SX2/vm-bytefill-fusion switches it back on.
@@ -2515,10 +2530,12 @@ static void* RunVM(void*)
 		const bool shortcuts = access("/data/PS4SX2/vm-no-kernel-hle", F_OK) != 0;
 		g_ps4_yield_ff = shortcuts;
 		g_orbis_hle_tid.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
-		g_ps4_yield_calls = g_ps4_yield_kept = g_ps4_yield_spins = g_ps4_yield_ffs = g_ps4_yield_ff_cycles = 0;
-		g_orbis_tid_hits = 0;
+		g_orbis_eret_fast.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
+		g_ps4_yield_calls = g_ps4_yield_kept = g_ps4_yield_switched = g_ps4_yield_spins = g_ps4_yield_ffs = 0;
+		g_ps4_yield_ff_cycles = g_ps4_status_skips = 0;
+		g_orbis_tid_hits = g_orbis_eret_skips = 0;
 		ProbeLog("EE kernel shortcuts: %s (Atajos del kernel; off with /data/PS4SX2/vm-no-kernel-hle)\n",
-			shortcuts ? "on (yield spins fast-forwarded, GetThreadId cached)" : "off");
+			shortcuts ? "on (yield spins fast-forwarded, GetThreadId cached, event tests after ERET/Status only when needed)" : "off");
 	}
 	// (AI-assisted) Exact SMC mode must inspect code on every loop iteration.
 	g_ps4_bytecopy_fusion = g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-no-bytecopy-fusion", F_OK) != 0;
