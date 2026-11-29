@@ -22,18 +22,34 @@ alignas(16) const u32 sse4_maxvals[2][4] = {
 // gotten a NaN value, then something went wrong; and the NaN's sign
 // is not to be trusted. Games like positive values better usually,
 // and its faster... so just always make NaNs into positive infinity.
-void mVUclamp1(microVU& mVU, const xmm& reg, const xmm& regT1, int xyzw, bool bClampE = 0)
+void mVUclamp1(microVU& mVU, const xmm& reg, const xmm& regT1, int xyzw, bool bClampE = 0, bool foldClone = false)
 {
 	if (((!clampE && CHECK_VU_OVERFLOW(mVU.index)) || (clampE && bClampE)) && mVU.regAlloc->checkVFClamp(reg.Id))
 	{
+		// (AI-assisted) PS4: when the register was copied from a cached one by the instruction just
+		// emitted (allocReg's movaps), drop the copy and take the min from the source: AVX's three operands
+		// give the same register in one instruction. Bee Movie's hot VU1 loops copy and clamp an operand of
+		// nearly every FMAC (~13 copies in a 297-instruction vertex loop). Needs proper testing.
+		int srcId = reg.Id;
+#if defined(PCSX2_PS4_VM_BOOT)
+		microRegAlloc& ra = *mVU.regAlloc;
+		if (foldClone && mVU.index == 1 && x86Emitter::use_avx && ra.lastCloneEnd && ra.lastCloneEnd == xGetPtr() &&
+			ra.lastCloneDst == reg.Id && ra.lastCloneSrc >= 0) // VU1 micro mode only (not the EE's COP2 code)
+		{
+			xSetPtr(ra.lastCloneStart);
+			srcId = ra.lastCloneSrc;
+		}
+		ra.lastCloneEnd = nullptr;
+#endif
+		const xRegisterSSE src(srcId);
 		switch (xyzw)
 		{
 			case 1: case 2: case 4: case 8:
-				xMIN.SS(reg, ptr32[mVUglob.maxvals]);
+				xMIN.SS(reg, src, ptr32[mVUglob.maxvals]);
 				xMAX.SS(reg, ptr32[mVUglob.minvals]);
 				break;
 			default:
-				xMIN.PS(reg, ptr32[mVUglob.maxvals]);
+				xMIN.PS(reg, src, ptr32[mVUglob.maxvals]);
 				xMAX.PS(reg, ptr32[mVUglob.minvals]);
 				break;
 		}
@@ -45,7 +61,9 @@ void mVUclamp1(microVU& mVU, const xmm& reg, const xmm& regT1, int xyzw, bool bC
 // Note 2: Using regalloc here seems to contaminate some regs in certain games.
 // Must be some specific case I've overlooked (or I used regalloc improperly on an opcode)
 // so we just use a temporary mem location for our backup for now... (non-sse4 version only)
-void mVUclamp2(microVU& mVU, const xmm& reg, const xmm& regT1in, int xyzw, bool bClampE = 0)
+// (AI-assisted) foldClone: only the FMAC operand clamps, right after allocReg (no branch target can
+// point between the copy and the clamp there).
+void mVUclamp2(microVU& mVU, const xmm& reg, const xmm& regT1in, int xyzw, bool bClampE = 0, bool foldClone = false)
 {
 	if (((!clampE && CHECK_VU_SIGN_OVERFLOW(mVU.index)) || (clampE && bClampE && CHECK_VU_SIGN_OVERFLOW(mVU.index))) && mVU.regAlloc->checkVFClamp(reg.Id))
 	{
@@ -55,7 +73,7 @@ void mVUclamp2(microVU& mVU, const xmm& reg, const xmm& regT1in, int xyzw, bool 
 		return;
 	}
 	else
-		mVUclamp1(mVU, reg, regT1in, xyzw, bClampE);
+		mVUclamp1(mVU, reg, regT1in, xyzw, bClampE, foldClone);
 }
 
 // Used for operand clamping on every SSE instruction (add/sub/mul/div)

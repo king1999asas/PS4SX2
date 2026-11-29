@@ -370,6 +370,25 @@ __fi std::optional<xAddressVoid> mVUoptimizeConstantAddr(mV, u32 srcreg, s32 off
 	}
 }
 
+// (AI-assisted) PS4: VU memory lies above 4 GB, where mVUoptimizeConstantAddr can't give an absolute memref,
+// so a vi00-based (constant) address went through the general path: clear a register for vi00, add the
+// offset, mask, shift, movabs the base, then [rcx+rax] (six instructions; ~36 in Bee Movie's hottest VU1
+// routine). The whole address is known when compiling: one movabs into gprT2q (the temp the general path
+// uses for the base too) and [gprT2q]. Callers emit it where they would have called xComplexAddress.
+__fi bool mVUfarConstantAddr(mV, u32 srcreg, s32 offset)
+{
+	if (srcreg != 0 || EmuConfig.Gamefixes.IbitHack || (sptr)mVU.regs().Mem == (s32)(sptr)mVU.regs().Mem)
+		return false;
+	return isVU1 || !(offset & 0x400); // VU0's 0x400 range maps VU1's registers (mVUaddrFix)
+}
+
+__fi xAddressVoid mVUemitFarConstantAddr(mV, s32 offset, s32 offsetSS_)
+{
+	const sptr base = (sptr)mVU.regs().Mem + (isVU1 ? ((offset & 0x3FF) << 4) : ((offset & 0xFF) << 4)) + offsetSS_;
+	xMOV64(gprT2q, base);
+	return xAddressVoid(gprT2q);
+}
+
 // PS5 port (vk-285-109): the current instruction's I word, read by the code the I-bit hack compiles
 // (EmuConfig.Gamefixes.IbitHack: Scarface, Killzone, ShellShock: Nam '67, Call of Duty 2: Big Red One, Crash
 // Tag Team Racing). The VU micro memory lies above 4 GB on the PS5 (0x605000000), where ptr32[&curI] can't

@@ -1162,7 +1162,8 @@ mVUop(mVU_ILW)
 	{
 		void* ptr = mVU.regs().Mem + offsetSS;
 		std::optional<xAddressVoid> optaddr(EmuConfig.Gamefixes.IbitHack ? std::nullopt : mVUoptimizeConstantAddr(mVU, _Is_, _Imm11_, offsetSS));
-		if (!optaddr.has_value())
+		const bool farConst = !optaddr.has_value() && mVUfarConstantAddr(mVU, _Is_, _Imm11_);
+		if (!optaddr.has_value() && !farConst)
 		{
 			mVU.regAlloc->moveVIToGPR(gprT1, _Is_);
 			if (!EmuConfig.Gamefixes.IbitHack)
@@ -1182,7 +1183,8 @@ mVUop(mVU_ILW)
 		}
 
 		const xRegister32& regT = mVU.regAlloc->allocGPR(-1, _It_, mVUlow.backupVI);
-		xMOVZX(regT, ptr16[optaddr.has_value() ? optaddr.value() : xComplexAddress(gprT2q, ptr, gprT1q)]);
+		xMOVZX(regT, ptr16[optaddr.has_value() ? optaddr.value() :
+			farConst ? mVUemitFarConstantAddr(mVU, _Imm11_, offsetSS) : xComplexAddress(gprT2q, ptr, gprT1q)]);
 		mVU.regAlloc->clearNeeded(regT);
 		mVU.profiler.EmitOp(opILW);
 	}
@@ -1250,7 +1252,8 @@ mVUop(mVU_ISW)
 	pass2
 	{
 		std::optional<xAddressVoid> optaddr(EmuConfig.Gamefixes.IbitHack ? std::nullopt : mVUoptimizeConstantAddr(mVU, _Is_, _Imm11_, 0));
-		if (!optaddr.has_value())
+		const bool farConst = !optaddr.has_value() && mVUfarConstantAddr(mVU, _Is_, _Imm11_);
+		if (!optaddr.has_value() && !farConst)
 		{
 			mVU.regAlloc->moveVIToGPR(gprT1, _Is_);
 			if (!EmuConfig.Gamefixes.IbitHack)
@@ -1271,7 +1274,8 @@ mVUop(mVU_ISW)
 
 		// If regT is dirty, the high bits might not be zero.
 		const xRegister32& regT = mVU.regAlloc->allocGPR(_It_, -1, false, true);
-		const xAddressVoid ptr(optaddr.has_value() ? optaddr.value() : xComplexAddress(gprT2q, mVU.regs().Mem, gprT1q));
+		const xAddressVoid ptr(optaddr.has_value() ? optaddr.value() :
+			farConst ? mVUemitFarConstantAddr(mVU, _Imm11_, 0) : xComplexAddress(gprT2q, mVU.regs().Mem, gprT1q));
 		if (_X) xMOV(ptr32[ptr], regT);
 		if (_Y) xMOV(ptr32[ptr + 4], regT);
 		if (_Z) xMOV(ptr32[ptr + 8], regT);
@@ -1353,7 +1357,8 @@ mVUop(mVU_LQ)
 	pass2
 	{
 		const std::optional<xAddressVoid> optaddr(EmuConfig.Gamefixes.IbitHack ? std::nullopt : mVUoptimizeConstantAddr(mVU, _Is_, _Imm11_, 0));
-		if (!optaddr.has_value())
+		const bool farConst = !optaddr.has_value() && mVUfarConstantAddr(mVU, _Is_, _Imm11_);
+		if (!optaddr.has_value() && !farConst)
 		{
 			mVU.regAlloc->moveVIToGPR(gprT1, _Is_);
 			if (!EmuConfig.Gamefixes.IbitHack)
@@ -1373,7 +1378,8 @@ mVUop(mVU_LQ)
 		}
 
 		const xmm& Ft = mVU.regAlloc->allocReg(-1, _Ft_, _X_Y_Z_W);
-		mVUloadReg(Ft, optaddr.has_value() ? optaddr.value() : xComplexAddress(gprT2q, mVU.regs().Mem, gprT1q), _X_Y_Z_W);
+		mVUloadReg(Ft, optaddr.has_value() ? optaddr.value() :
+			farConst ? mVUemitFarConstantAddr(mVU, _Imm11_, 0) : xComplexAddress(gprT2q, mVU.regs().Mem, gprT1q), _X_Y_Z_W);
 		mVU.regAlloc->clearNeeded(Ft);
 		mVU.profiler.EmitOp(opLQ);
 	}
@@ -1466,7 +1472,8 @@ mVUop(mVU_SQ)
 	pass2
 	{
 		const std::optional<xAddressVoid> optptr(EmuConfig.Gamefixes.IbitHack ? std::nullopt : mVUoptimizeConstantAddr(mVU, _It_, _Imm11_, 0));
-		if (!optptr.has_value())
+		const bool farConst = !optptr.has_value() && mVUfarConstantAddr(mVU, _It_, _Imm11_);
+		if (!optptr.has_value() && !farConst)
 		{
 			mVU.regAlloc->moveVIToGPR(gprT1, _It_);
 			if (!EmuConfig.Gamefixes.IbitHack)
@@ -1486,7 +1493,8 @@ mVUop(mVU_SQ)
 		}
 
 		const xmm& Fs = mVU.regAlloc->allocReg(_Fs_, _XYZW_PS ? -1 : 0, _X_Y_Z_W);
-		mVUsaveReg(Fs, optptr.has_value() ? optptr.value() : xComplexAddress(gprT2q, mVU.regs().Mem, gprT1q), _X_Y_Z_W, 1);
+		mVUsaveReg(Fs, optptr.has_value() ? optptr.value() :
+			farConst ? mVUemitFarConstantAddr(mVU, _Imm11_, 0) : xComplexAddress(gprT2q, mVU.regs().Mem, gprT1q), _X_Y_Z_W, 1);
 		mVU.regAlloc->clearNeeded(Fs);
 		mVU.profiler.EmitOp(opSQ);
 	}

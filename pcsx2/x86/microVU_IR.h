@@ -336,6 +336,15 @@ protected:
 	void writeVIBackup(const xRegisterInt& reg);
 
 public:
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) PS4: the last full copy allocReg made of a cached VF register (movaps dst, src), and
+	// where it starts and ends in the code. mVUclamp1 (microVU_Clamp.inl) turns "copy, then clamp the
+	// copy" into one AVX min from the source (vminps dst, src, [max]) when nothing was emitted after it.
+	u8* lastCloneStart = nullptr;
+	u8* lastCloneEnd = nullptr;
+	int lastCloneDst = -1;
+	int lastCloneSrc = -1;
+#endif
 	microRegAlloc(int _index)
 	{
 		index = _index;
@@ -765,6 +774,9 @@ public:
 	{
 		//DevCon.WriteLn("vfLoadReg = %02d, vfWriteReg = %02d, xyzw = %x, clone = %d",vfLoadReg,vfWriteReg,xyzw,(int)cloneWrite);
 		counter++;
+#if defined(PCSX2_PS4_VM_BOOT)
+		lastCloneEnd = nullptr; // only the copy made by the latest allocation can be folded into a clamp
+#endif
 		if (vfLoadReg >= 0) // Search For Cached Regs
 		{
 			for (int i = 0; i < xmmTotal; i++)
@@ -791,7 +803,17 @@ public:
 							else if (xyzw == 1)
 								xPSHUF.D(xmmZ, xmmI, 3);
 							else if (z != i)
+							{
+#if defined(PCSX2_PS4_VM_BOOT)
+								lastCloneStart = xGetPtr();
+#endif
 								xMOVAPS(xmmZ, xmmI);
+#if defined(PCSX2_PS4_VM_BOOT)
+								lastCloneEnd = xGetPtr();
+								lastCloneDst = z;
+								lastCloneSrc = i;
+#endif
+							}
 
 							mapI.count = counter; // Reg i was used, so update counter
 						}
