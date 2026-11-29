@@ -116,7 +116,7 @@ namespace PS4GameMenu
 					return nullptr;
 				}, this);
 				active = result == 0;
-				if (!active) error = "Could not start disc detection.";
+				if (!active) error = "No se pudo iniciar la detección del disco.";
 				return active;
 			}
 			bool Collect()
@@ -1184,11 +1184,11 @@ namespace PS4GameMenu
 			}
 			if (items.empty() || (view == LibraryView::Library && items.size() == 1))
 			{
-				const char* message = view == LibraryView::Disc      ? "No disc detected" :
-				                      view == LibraryView::Recent    ? "No recent games" :
-				                      view == LibraryView::Favorites ? "No favorite games" :
-				                      view == LibraryView::Settings  ? "Settings are coming soon" :
-				                                                       "No games found";
+				const char* message = view == LibraryView::Disc      ? "No se detecta ningún disco" :
+				                      view == LibraryView::Recent    ? "Aún no has jugado a nada" :
+				                      view == LibraryView::Favorites ? "No tienes juegos favoritos (Cuadrado añade uno)" :
+				                      view == LibraryView::Settings  ? "No hay ajustes disponibles" :
+				                                                       "No hay juegos. Copia tus ISO, BIN o CHD a /data/PS4SX2/roms";
 				items.push_back({message, {}, {}, false});
 			}
 			return items;
@@ -1233,7 +1233,7 @@ namespace PS4GameMenu
 				s_loading_carousel = true;
 				s_loading_progress = std::min(progress, 100u);
 				s_loading_carousel_phase = carousel_phase;
-				s_loading_status = "Loading...";
+				s_loading_status = "Cargando...";
 				GSPresentCurrentFrame();
 			});
 			MTGS::WaitGS(false);
@@ -1506,7 +1506,7 @@ namespace PS4GameMenu
 			if (disc_probe.active) return;
 			boot_disc_when_ready = boot;
 			const bool started = disc_probe.Start();
-			items = {{started ? "Checking physical DVD..." : "Disc detection failed", {}, {}, false}};
+			items = {{started ? "Comprobando el DVD..." : "Falló la detección del disco", {}, {}, false}};
 			selected = 0;
 			Publish(items, view);
 			status = started ? "Reading the drive. You can continue browsing." : disc_probe.error;
@@ -1522,7 +1522,7 @@ namespace PS4GameMenu
 			if (view == LibraryView::Disc)
 			{
 				if (!disc_probe.active) probe_disc(false);
-				else status = "Checking physical DVD...";
+				else status = "Comprobando el DVD...";
 			}
 		};
 		// Cheats view state.
@@ -1610,7 +1610,7 @@ namespace PS4GameMenu
 				}
 				status = disc_status;
 				if (!disc_cover.Succeeded())
-					status += " Cover unavailable. Triangle to retry.";
+					status += " Carátula no disponible. Triángulo para reintentar.";
 			}
 			if (disc_probe.Collect() && view == LibraryView::Disc)
 			{
@@ -1640,13 +1640,13 @@ namespace PS4GameMenu
 				}
 				else
 				{
-					items = {{"Physical DVD unavailable", {}, {}, false}};
+					items = {{"DVD no disponible", {}, {}, false}};
 					status = disc_probe.error;
 				}
 				boot_disc_when_ready = false;
 				disc_status = status;
 				if (disc_cover.Active())
-					status += " Downloading cover...";
+					status += " Descargando carátula...";
 				selected = 0;
 				Publish(items, view);
 			}
@@ -1816,8 +1816,8 @@ namespace PS4GameMenu
 					else
 						favorites.push_back(selected_path);
 					status = SavePathList(FavoritesFile, favorites) ?
-					             (removing ? "Removed from favorites." : "Added to favorites.") :
-					             "Could not save favorites.";
+					             (removing ? "Quitado de favoritos." : "Añadido a favoritos.") :
+					             "No se pudieron guardar los favoritos.";
 					items = BuildView(library, view, favorites, recent);
 					const auto same_item = std::find_if(items.begin(), items.end(), [&](const Item& item) { return item.path == selected_path; });
 					selected = same_item == items.end() ? std::min(selected, items.size() - 1) : static_cast<size_t>(same_item - items.begin());
@@ -1917,7 +1917,7 @@ namespace PS4GameMenu
 					         view == LibraryView::Settings ? "Settings options will be added here." :
 					                                         "No game is available in this view.";
 				else if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0)
-					status = "File unavailable. Press Triangle to refresh the library.";
+					status = "Archivo no disponible. Pulsa Triángulo para recargar la biblioteca.";
 				else
 				{
 					// (AI-assisted) Keep an unreadable/unsupported image in the launcher
@@ -1926,7 +1926,7 @@ namespace PS4GameMenu
 					Error image_error;
 					if (!image.Open(path, &image_error))
 					{
-						status = "Cannot open game: " + image_error.GetDescription();
+						status = "No se puede abrir el juego: " + image_error.GetDescription();
 						ProbeLog("Game menu: launch rejected %s: %s\n", path.c_str(), image_error.GetDescription().c_str());
 						Present(selected, status, connected, false, false, false);
 						Threading::Sleep(16);
@@ -1939,7 +1939,7 @@ namespace PS4GameMenu
 						recent.resize(24);
 					if (!SavePathList(RecentFile, recent))
 						ProbeLog("Game menu: could not save recent list\n");
-					Present(selected, "Starting...", connected, false, false, false);
+					Present(selected, "Iniciando...", connected, false, false, false);
 					// Consume the confirmation before handing the controller to the game.
 					while (scePadReadState(pad, &data) == 0 && data.connected && (data.buttons & ORBIS_PAD_BUTTON_CROSS))
 						Threading::Sleep(16);
@@ -1950,7 +1950,7 @@ namespace PS4GameMenu
 					break;
 				}
 			}
-			Present(selected, connected ? (view == LibraryView::Disc && status.empty() ? disc_status : status) : "Connect a controller to choose a game.", connected,
+			Present(selected, connected ? (view == LibraryView::Disc && status.empty() ? disc_status : status) : "Conecta un mando para elegir un juego.", connected,
 				sidebar_focused, false, false);
 			Threading::Sleep(16);
 		}
@@ -1958,13 +1958,13 @@ namespace PS4GameMenu
 		disc_cover.Cancel();
 		while (disc_cover.Active() && !disc_cover.Collect())
 		{
-			Present(selected, "Finishing cover request...", true, sidebar_focused, false, false);
+			Present(selected, "Terminando la descarga de la carátula...", true, sidebar_focused, false, false);
 			Threading::Sleep(16);
 		}
 		// The driver timeout is requested per command; hardware behavior needs proper testing.
 		while (disc_probe.active && !disc_probe.Collect())
 		{
-			Present(selected, "Finishing disc detection...", true, sidebar_focused, false, false);
+			Present(selected, "Terminando la detección del disco...", true, sidebar_focused, false, false);
 			Threading::Sleep(16);
 		}
 		if (start && path == PS4Disc::DevicePath)
@@ -1983,7 +1983,7 @@ namespace PS4GameMenu
 			s_loading_visible = start;
 			s_loading_carousel = false;
 			s_loading_progress = start ? 10u : 0u;
-			s_loading_status = start ? "Preparing emulator..." : "";
+			s_loading_status = start ? "Preparando el emulador..." : "";
 			ClearCoverTextures();
 			if (start)
 				GSPresentCurrentFrame();
@@ -2303,13 +2303,13 @@ namespace PS4GameMenu
 			draw->AddRect(point(1480, 22), point(1888, 72), IM_COL32(42, 163, 255, 225), 10 * scale,
 				1.0f * scale, 0);
 			char update_text[96];
-			std::snprintf(update_text, sizeof(update_text), "Update available: %s", PS4Release::LatestVersion());
+			std::snprintf(update_text, sizeof(update_text), "Actualización disponible: %s", PS4Release::LatestVersion());
 			text(1502, 54, 17, white, update_text);
 		}
 		// The sidebar changes the data source while retaining the same grid.
 		static constexpr const char* sidebar_icons[] = {
 			"menu_biblioteca", "menu_disc", "menu_recentes", "menu_favoritos", "menu_configuracoes"};
-		static constexpr const char* sidebar_labels[] = {"Library", "Disc", "Recent", "Favorites", "Settings"};
+		static constexpr const char* sidebar_labels[] = {"Biblioteca", "Disco", "Recientes", "Favoritos", "Ajustes"};
 		const unsigned active_view = static_cast<unsigned>(s_library_view);
 		for (unsigned i = 0; i < 5; ++i)
 		{
@@ -2348,8 +2348,8 @@ namespace PS4GameMenu
 			}
 			else
 				image("menu_disc", 810, 280, 180, 180);
-			text(1030, 340, 30, white, "Physical PS2 DVD");
-			text(1030, 390, 20, muted, detected ? "Disc detected. Press X to start." : "Insert a DVD, then press Triangle to refresh.");
+			text(1030, 340, 30, white, "DVD de PS2");
+			text(1030, 390, 20, muted, detected ? "Disco detectado. Pulsa X para empezar." : "Mete un DVD y pulsa Triángulo para comprobarlo.");
 		}
 		for (size_t slot = 0; !disc_view && slot < VisibleItems && first + slot < s_items.size(); ++slot)
 		{
@@ -2441,7 +2441,7 @@ namespace PS4GameMenu
 			text(346, 936, 17, accent, fit(s_status, 17, 1496).c_str());
 		const bool cheats_view = s_library_view == LibraryView::Cheats;
 		image("controle_x", 346, 1001, 30, 30);
-		text(384, 1023, 16, white, cheats_view ? "Cambiar" : "Start");
+		text(384, 1023, 16, white, cheats_view ? "Cambiar" : "Jugar");
 		if (cheats_view)
 		{
 			image("controle_triangulo", 500, 1001, 30, 30);
@@ -2453,7 +2453,7 @@ namespace PS4GameMenu
 		{
 			image("controle_quadrado", 500, 1001, 30, 30);
 			text(538, 1023, 16, current.path.empty() || current.path == BiosEntryPath || IsSettingPath(current.path) ? muted : white,
-				current.favorite ? "Remove favorite" : "Add favorite");
+				current.favorite ? "Quitar favorito" : "Añadir favorito");
 		}
 		// Disc has no favorite action: use the next Library slots without an empty gap.
 		const float refresh_x = disc_view ? 500.0f : 760.0f;
@@ -2461,9 +2461,9 @@ namespace PS4GameMenu
 		if (!cheats_view)
 		{
 			image("controle_triangulo", refresh_x, 1001, 30, 30);
-			text(refresh_x + 38, 1023, 16, white, disc_view ? "Refresh disc" : "Refresh library");
+			text(refresh_x + 38, 1023, 16, white, disc_view ? "Comprobar disco" : "Recargar biblioteca");
 			image("controle_bola", exit_x, 1001, 30, 30);
-			text(exit_x + 38, 1023, 16, muted, "Exit");
+			text(exit_x + 38, 1023, 16, muted, "Salir");
 		}
 		if (!cheats_view && !disc_view && s_library_view != LibraryView::Settings)
 		{
@@ -2478,8 +2478,8 @@ namespace PS4GameMenu
 			draw->AddRect(point(438, 322), point(1482, 758), IM_COL32(35, 105, 161, 225), 12 * scale,
 				1.5f * scale, 0);
 			image("menu_logo", 790, 338, 340, 113);
-			centered_text(960, 480, 32, white, "Close PS4SX2?");
-			centered_text(960, 520, 18, muted, "Are you sure you want to exit the application?");
+			centered_text(960, 480, 32, white, "¿Cerrar PS4SX2?");
+			centered_text(960, 520, 18, muted, "¿Seguro que quieres salir de la aplicación?");
 			const auto dialog_button = [&](float x, const char* label, bool active) {
 				fill(x, 580, 260, 72, active ? IM_COL32(18, 88, 153, 255) : IM_COL32(11, 34, 54, 255), 10);
 				draw->AddRect(point(x, 580), point(x + 260, 652),
@@ -2487,12 +2487,12 @@ namespace PS4GameMenu
 					active ? 2.0f * scale : 1.0f * scale, 0);
 				centered_text(x + 130, 626, 20, active ? white : muted, label);
 			};
-			dialog_button(670, "Exit PS4SX2", s_exit_confirm);
-			dialog_button(990, "Cancel", !s_exit_confirm);
+			dialog_button(670, "Salir de PS4SX2", s_exit_confirm);
+			dialog_button(990, "Cancelar", !s_exit_confirm);
 			image("controle_x", 780, 694, 28, 28);
-			text(816, 715, 16, white, "Confirm");
+			text(816, 715, 16, white, "Aceptar");
 			image("controle_bola", 995, 694, 28, 28);
-			text(1031, 715, 16, muted, "Back");
+			text(1031, 715, 16, muted, "Volver");
 		}
 		return true;
 	}

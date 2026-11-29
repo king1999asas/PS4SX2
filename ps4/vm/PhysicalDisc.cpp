@@ -78,9 +78,9 @@ namespace PS4Disc
 		bool SystemError(const char* operation)
 		{
 			const int code = errno;
-			error = code == EACCES || code == EPERM  ? "Drive access denied by the system." :
-			        code == ENOENT || code == ENODEV ? "Optical drive device is unavailable." :
-			                                           "Optical drive I/O failed. Check the log.";
+			error = code == EACCES || code == EPERM  ? "El sistema no deja acceder al lector." :
+			        code == ENOENT || code == ENODEV ? "El lector de discos no está disponible." :
+			                                           "Falló la lectura del lector. Mira el registro.";
 			ProbeLog("Physical disc: %s errno=%d (%s)\n", operation, code, std::strerror(code));
 			return false;
 		}
@@ -102,7 +102,7 @@ namespace PS4Disc
 			if (ccb.Get<uint32_t>(CAM::DeviceStatus) == 3 ||
 				std::memcmp(ccb.bytes + CAM::PeriphName, "pass\0", 5) != 0)
 			{
-				error = "The optical drive has no CAM pass device.";
+				error = "El lector de discos no está accesible (sin dispositivo CAM).";
 				return false;
 			}
 			char device[64];
@@ -116,7 +116,7 @@ namespace PS4Disc
 				return SystemError("CAMGETPASSTHRU pass");
 			if (ccb.Get<uint32_t>(CAM::DeviceStatus) == 3)
 			{
-				error = "Could not resolve the optical drive address.";
+				error = "No se pudo localizar el lector de discos.";
 				return false;
 			}
 			path = ccb.Get<uint32_t>(CAM::Path);
@@ -170,12 +170,12 @@ namespace PS4Disc
 				else
 					sense = (s[2] & 15) << 16 | (s[7] >= 5 ? s[12] << 8 : 0) | (s[7] >= 6 ? s[13] : 0);
 			}
-			error = (status & 0x3f) == 0x0b        ? "The optical drive timed out. Wait, then refresh Disc." :
-			        (sense & 0xffff00) == 0x023a00 ? "No disc inserted. Insert a PS2 DVD and refresh." :
-			        (sense >> 16) == 6             ? "Disc changed. Refresh the Disc panel." :
-			        (sense & 0xffff00) == 0x020400 ? "Drive is becoming ready. Refresh in a few seconds." :
-			        (sense & 0xffff00) == 0x023000 ? "The drive cannot read this disc format." :
-			                                         "Disc command failed. Check the log and refresh.";
+			error = (status & 0x3f) == 0x0b        ? "El lector no responde. Espera y pulsa Triángulo en Disco." :
+			        (sense & 0xffff00) == 0x023a00 ? "No hay disco. Mete un DVD de PS2 y pulsa Triángulo." :
+			        (sense >> 16) == 6             ? "Se ha cambiado el disco. Pulsa Triángulo en Disco." :
+			        (sense & 0xffff00) == 0x020400 ? "El lector se está preparando. Pulsa Triángulo en unos segundos." :
+			        (sense & 0xffff00) == 0x023000 ? "El lector no puede leer este tipo de disco." :
+			                                         "Falló una orden al lector. Mira el registro y pulsa Triángulo.";
 			ProbeLog("Physical disc: opcode=%02x CAM=%08x SCSI=%02x sense=%06x residual=%u/%u timeout_ms=%u elapsed_ms=%.2f queue_frozen=%d (%s)\n",
 				cdb[0], status, ccb.bytes[CAM::ScsiStatus], sense, residual, bytes, timeout_ms, elapsed_ms, (status & 0x40) != 0, error.c_str());
 			return false;
@@ -242,7 +242,7 @@ namespace PS4Disc
 			ProbeLog("Physical disc: current profile=%04x\n", profile);
 			if (!DVDProfile(profile))
 			{
-				error = profile == 0 ? "No disc inserted." : "Unsupported media. This build supports PS2 DVDs only.";
+				error = profile == 0 ? "No hay disco." : "Disco no compatible: solo se admiten DVD de PS2.";
 				return false;
 			}
 			response.fill(0);
@@ -252,7 +252,7 @@ namespace PS4Disc
 			const uint32_t last = BE32(response.data());
 			if (BE32(response.data() + 4) != 2048 || last < 16 || last >= 0x800000)
 			{
-				error = "Unsupported DVD sector size or capacity.";
+				error = "El DVD tiene un tamaño de sector o una capacidad no compatibles.";
 				return false;
 			}
 			info.sectors = last + 1;
@@ -262,13 +262,13 @@ namespace PS4Disc
 				return false;
 			if ((unsigned(response[0]) << 8 | response[1]) < 18)
 			{
-				error = "Incomplete DVD physical descriptor.";
+				error = "No se pudo leer la información física del DVD.";
 				return false;
 			}
 			const unsigned layers = (response[6] >> 5) & 3;
 			if (layers > 1)
 			{
-				error = "Unsupported DVD layer layout.";
+				error = "El DVD usa una disposición de capas no compatible.";
 				return false;
 			}
 			if (layers)
@@ -278,7 +278,7 @@ namespace PS4Disc
 				const uint32_t end = BE32(response.data() + (info.dual_type == 2 ? 16 : 12)) & 0xffffff;
 				if (end < first || end - first + 1 >= info.sectors)
 				{
-					error = "Invalid DVD layer break.";
+					error = "El cambio de capa del DVD no es válido.";
 					return false;
 				}
 				info.layer1_start = end - first + 1;
@@ -290,13 +290,13 @@ namespace PS4Disc
 			if (pvd[0] != 1 || std::memcmp(pvd.data() + 1, "CD001\1", 6) != 0 ||
 				pvd[128] != 0 || pvd[129] != 8 || pvd[156] < 34)
 			{
-				error = "No supported ISO9660 filesystem on this DVD.";
+				error = "Este DVD no tiene un sistema de archivos ISO9660 compatible.";
 				return false;
 			}
 			const uint32_t root = LE32(pvd.data() + 158), root_size = LE32(pvd.data() + 166);
 			if (!root_size || root_size > 65536 || root != BE32(pvd.data() + 162) || root_size != BE32(pvd.data() + 170))
 			{
-				error = "Unsupported DVD root directory.";
+				error = "El directorio raíz del DVD no es compatible.";
 				return false;
 			}
 			const uint32_t blocks = (root_size + 2047) / 2048;
@@ -369,7 +369,7 @@ namespace PS4Disc
 				}
 				offset += length;
 			}
-			error = "No PS2 BOOT2 entry found in SYSTEM.CNF.";
+			error = "No es un juego de PS2: SYSTEM.CNF no tiene entrada BOOT2.";
 			return false;
 		}
 	};
@@ -385,7 +385,7 @@ namespace PS4Disc
 		auto reader = std::unique_ptr<Reader>(new Reader());
 		if (!reader->m_impl->Identify())
 		{
-			error = reader->m_impl->error.empty() ? "Invalid disc metadata." : reader->m_impl->error;
+			error = reader->m_impl->error.empty() ? "La información del disco no es válida." : reader->m_impl->error;
 			ProbeLog("Physical disc: probe failed: %s\n", error.c_str());
 			return {};
 		}

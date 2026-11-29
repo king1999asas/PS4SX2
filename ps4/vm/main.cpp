@@ -2413,8 +2413,8 @@ static void* RunVM(void*)
 		platform == GamePlatform::PS1 ? "PS1" : platform == GamePlatform::PS2 ? "PS2" : "Other");
 	PS4Telemetry::Stage(boot.filename.empty() ? "game-bios" : "game-selected");
 	if (s_use_vulkan_selector)
-		PS4GameMenu::ShowLoading(24, boot.filename.empty() ? "Preparing PS2 BIOS..." :
-			boot.filename == PS4Disc::DevicePath ? "Opening physical DVD..." : "Mounting game image...");
+		PS4GameMenu::ShowLoading(24, boot.filename.empty() ? "Preparando la BIOS de PS2..." :
+			boot.filename == PS4Disc::DevicePath ? "Abriendo el DVD..." : "Abriendo el juego...");
 	ProbeLog("Disc selection: library returned %s\n", boot.filename.empty() ? "BIOS (no disc)" : boot.filename.c_str());
 	if (boot.filename.empty())
 	{
@@ -2430,14 +2430,14 @@ static void* RunVM(void*)
 	ProbeLog("Fast boot: %s (PS1 always uses full BIOS boot; PS2 override: /data/PS4SX2/vm-no-fast-boot)\n", fast_boot ? "enabled" : "disabled");
 	Error error;
 	if (s_use_vulkan_selector)
-		PS4GameMenu::ShowLoading(45, "Initializing virtual machine...");
+		PS4GameMenu::ShowLoading(45, "Iniciando la máquina virtual...");
 	ProbeLog("STAGE: VMManager::Initialize\n");
 	PS4Telemetry::Stage("vm-init");
 	const auto result = VMManager::Initialize(boot, &error);
 	if (result == VMBootResult::StartupSuccess)
 	{
 		if (s_use_vulkan_selector)
-			PS4GameMenu::ShowLoading(92, "Starting PlayStation 2...");
+			PS4GameMenu::ShowLoading(92, "Arrancando la PlayStation 2...");
 		ProbeLog("VM runtime Fastmem=%s (after initial VTLB mappings)\n",
 			EmuConfig.Cpu.Recompiler.EnableFastmem ? "on" : "off");
 		ProbeLog("VM initialized: executing BIOS; no probe MMIO shadows\n");
@@ -2491,7 +2491,7 @@ static void* RunVM(void*)
 		ProbeLog("Controller: OPTIONS=PS2 Start, touchpad=PS2 Select, L3+R3=emulator menu\n");
 		if (s_use_vulkan_selector)
 		{
-			PS4GameMenu::ShowLoading(100, "Ready");
+			PS4GameMenu::ShowLoading(100, "Listo");
 			Threading::Sleep(50);
 			PS4GameMenu::HideLoading();
 		}
