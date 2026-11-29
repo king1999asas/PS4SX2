@@ -408,8 +408,8 @@ namespace PS4GameMenu
 				{"No", "Nivel 1", "Nivel 2", "Nivel 3"}, 4},
 			{"Carga rápida de disco", "Acorta las cargas. Algunos juegos se cuelgan con esto activado.",
 				{"No", "Sí"}, 2},
-			{"JIT rápido", "Más velocidad de CPU. Puede romper juegos como GTA San Andreas.",
-				{"No", "Sí"}, 2},
+			{"JIT rápido", "Seguro: protege el código por páginas, más CPU sin romper juegos (en pruebas). Máximo: aún más, pero rompe GTA San Andreas.",
+				{"No", "Seguro", "Máximo"}, 3},
 			{"Lecturas de GPU", "Quita tirones al leer la pantalla. Si ves negro o fallos, pon Precisas.",
 				{"Precisas", "Sin sincronizar", "Desactivadas"}, 3},
 			{"Precisión de mezcla", "Mínima solo alivia la GPU y puede estropear efectos. Mejor Básica.",
@@ -481,7 +481,7 @@ namespace PS4GameMenu
 					return Marker("vm-ee-cycle-skip3") ? 3u : Marker("vm-ee-cycle-skip2") ? 2u :
 					       Marker("vm-ee-cycle-skip") ? 1u : 0u;
 				case 3: return Marker("vm-fast-cdvd") && !Marker("vm-no-fast-cdvd") ? 1u : 0u;
-				case 4: return Marker("vm-skip-smc") ? 1u : 0u;
+				case 4: return Marker("vm-skip-smc") ? 2u : Marker("vm-smc-pages") ? 1u : 0u;
 				case 5: return Marker("vm-gpu-readback-off") ? 2u : Marker("vm-gpu-readback-unsync") ? 1u : 0u;
 				case 6: return Marker("vm-blend-minimum") ? 1u : 0u;
 				case 7: return Marker("vm-no-fast-boot") ? 1u : 0u;
@@ -516,7 +516,10 @@ namespace PS4GameMenu
 					SetMarker("vm-no-fast-cdvd", false);
 					SetMarker("vm-fast-cdvd", value == 1);
 					break;
-				case 4: SetMarker("vm-skip-smc", value == 1); break;
+				case 4:
+					SetMarker("vm-smc-pages", value == 1);
+					SetMarker("vm-skip-smc", value == 2);
+					break;
 				case 5:
 					SetMarker("vm-gpu-readback-unsync", value == 1);
 					SetMarker("vm-gpu-readback-off", value == 2);
@@ -546,7 +549,7 @@ namespace PS4GameMenu
 		constexpr const char* GameSettingsDirectory = "/data/PS4SX2/game-settings";
 		constexpr const char* CurrentGameFile = "/data/PS4SX2/game-settings/current.txt";
 		constexpr const char* GameMarkers[] = {"vm-ee-cycle-normal", "vm-ee-cycle-underclock", "vm-ee-cycle-minimum",
-			"vm-ee-cycle-skip", "vm-ee-cycle-skip2", "vm-ee-cycle-skip3", "vm-fast-cdvd", "vm-skip-smc",
+			"vm-ee-cycle-skip", "vm-ee-cycle-skip2", "vm-ee-cycle-skip3", "vm-fast-cdvd", "vm-skip-smc", "vm-smc-pages",
 			"vm-gpu-readback-unsync", "vm-gpu-readback-off", "vm-blend-minimum", "vm-no-fast-boot", "vm-no-audio",
 			"vm-fast-math"};
 		struct CurrentGame

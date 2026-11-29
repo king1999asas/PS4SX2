@@ -80,6 +80,8 @@ extern std::atomic<u32> g_orbis_rec_compiles, g_orbis_rec_discards, g_orbis_rec_
 extern bool g_ps4_vtlb_register_cache;
 extern bool g_ps4_vtlb_bulk_register_cache;
 extern bool g_ps4_skip_smc_checks;
+extern bool g_ps4_smc_page_protect; // iR5900.cpp: "JIT rápido: Seguro"
+extern std::atomic<u32> g_ps4_protected_pages, g_ps4_protect_failures, g_orbis_rec_faults; // vtlb.cpp
 extern bool g_ps4_bytecopy_fusion;
 extern bool g_ps4_bytefill_fusion;
 extern u64 g_ps4_bytefill_blocks, g_ps4_bytefill_runs, g_ps4_bytefill_bytes, g_ps4_bytefill_declined;
@@ -505,13 +507,13 @@ namespace SessionSummary
 		const auto marker = [](const char* name) {
 			return access((std::string("/data/PS4SX2/") + name).c_str(), F_OK) == 0;
 		};
-		const bool fast_jit = marker("vm-skip-smc");
+		const unsigned fast_jit = marker("vm-skip-smc") ? 2u : marker("vm-smc-pages") ? 1u : 0u; // no / seguro / máximo
 		const unsigned readback = download_mode == static_cast<int>(GSHardwareDownloadMode::Disabled) ? 2u :
 		                          download_mode == static_cast<int>(GSHardwareDownloadMode::Unsynchronized) ? 1u : 0u;
 		// Same rule as the launcher's "Perfil de rendimiento".
 		const unsigned values[7] = {marker("vm-ee-cycle-normal") ? 0u : marker("vm-ee-cycle-minimum") ? 3u :
 		                            marker("vm-ee-cycle-underclock") ? 2u : 1u,
-			static_cast<unsigned>(ee_skip), fast_cdvd ? 1u : 0u, fast_jit ? 1u : 0u, readback, min_blend ? 1u : 0u,
+			static_cast<unsigned>(ee_skip), fast_cdvd ? 1u : 0u, fast_jit, readback, min_blend ? 1u : 0u,
 			fast_math ? 1u : 0u};
 		static constexpr unsigned profiles[3][7] = {{0, 0, 0, 0, 0, 0, 0}, {1, 0, 0, 0, 0, 0, 0}, {2, 1, 0, 0, 0, 0, 0}};
 		static constexpr const char* profile_names[4] = {"Compatible", "Recomendado", "Máximo rendimiento", "Personalizado"};
@@ -531,7 +533,7 @@ namespace SessionSummary
 			"Ajustes: perfil %s · CPU EE %s · saltar ciclos %s · carga rápida %s · JIT rápido %s · lecturas GPU %s · "
 			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s\n",
 			profile_names[profile], ee, ee_skip == 0 ? "no" : ee_skip == 1 ? "nivel 1" : ee_skip == 2 ? "nivel 2" : "nivel 3",
-			fast_cdvd ? "sí" : "no", fast_jit ? "sí" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
+			fast_cdvd ? "sí" : "no", fast_jit == 2 ? "máximo" : fast_jit == 1 ? "seguro" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
 			fast_math ? "rápida" : "normal", audio ? "sí" : "no", fast_boot ? "saltar" : "mostrar");
 		std::string text = line;
 		text += "Parches: " + join(patches) + " · Trucos: " + join(cheats) + "\n";
@@ -1676,9 +1678,11 @@ void VMHostPoll()
 		PS4EEEventProfile::s_sampling.gap_pending = false;
 		PS4EEEventProfile::LogGaps(interval);
 #if defined(PCSX2_PS4_VM_BOOT_JIT)
-		ProbeLog("EE JIT cumulative: compiles=%u discards=%u page_resets=%u full_resets=%u\n",
+		ProbeLog("EE JIT cumulative: compiles=%u discards=%u page_resets=%u full_resets=%u protected_pages=%u code_page_faults=%u protect_failures=%u\n",
 			g_orbis_rec_compiles.load(std::memory_order_relaxed), g_orbis_rec_discards.load(std::memory_order_relaxed),
-			g_orbis_rec_page_resets.load(std::memory_order_relaxed), g_orbis_rec_full_resets.load(std::memory_order_relaxed));
+			g_orbis_rec_page_resets.load(std::memory_order_relaxed), g_orbis_rec_full_resets.load(std::memory_order_relaxed),
+			g_ps4_protected_pages.load(std::memory_order_relaxed), g_orbis_rec_faults.load(std::memory_order_relaxed),
+			g_ps4_protect_failures.load(std::memory_order_relaxed));
 		ProbeLog("VTLB cached access sites compiled: quad_reads=%llu writes=%llu (not runtime calls)\n",
 			static_cast<unsigned long long>(g_ps4_vtlb_cached_quad_reads),
 			static_cast<unsigned long long>(g_ps4_vtlb_cached_writes));
@@ -2488,9 +2492,13 @@ static void* RunVM(void*)
 	// (Unknown SPECIAL 00000001 at 00eaa1c4, Trap 00eaa1d4, stuck at 8000fe74 100% unavailable).
 	// GoW gained +18pp but GTA unbootable -> revert to exact SMC. Opt-in via /data/PS4SX2/vm-skip-smc. Needs proper testing.
 	g_ps4_skip_smc_checks = access("/data/PS4SX2/vm-skip-smc", F_OK) == 0;
+	g_ps4_smc_page_protect = !g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-smc-pages", F_OK) == 0;
 	ProbeLog("EE JIT manual SMC validation: %s (%s)\n",
-		g_ps4_skip_smc_checks ? "relaxed (skip per-block checks, manual protection only)" : "enabled for all games (exact block checks)",
-		g_ps4_skip_smc_checks ? "enabled by /data/PS4SX2/vm-skip-smc" : "exact (reverted Fase 3-B)");
+		g_ps4_skip_smc_checks ? "relaxed (skip per-block checks, manual protection only)" :
+		g_ps4_smc_page_protect ? "page protection (code pages read-only; a page written to falls back to exact checks)" :
+		"enabled for all games (exact block checks)",
+		g_ps4_skip_smc_checks ? "enabled by /data/PS4SX2/vm-skip-smc" :
+		g_ps4_smc_page_protect ? "JIT rápido: Seguro, /data/PS4SX2/vm-smc-pages" : "exact (reverted Fase 3-B)");
 	// (AI-assisted) Exact SMC mode must inspect code on every loop iteration.
 	g_ps4_bytecopy_fusion = g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-no-bytecopy-fusion", F_OK) != 0;
 	g_ps4_bytecopy_blocks = g_ps4_bytecopy_runs = g_ps4_bytecopy_bytes = 0;

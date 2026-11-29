@@ -33,6 +33,11 @@
 #include "GS/GSVector.h"
 
 #include <bit>
+#if defined(PCSX2_PS4)
+#include <cerrno>
+#include <cstdio>
+#include <sys/mman.h>
+#endif
 #include <map>
 #include <unordered_set>
 #include <unordered_map>
@@ -1606,6 +1611,61 @@ void mmap_MarkCountedRamPage(u32 paddr)
 	vtlb_UpdateFastmemProtection(rampage << __pageshift, __pagesize, PageAccess_ReadOnly());
 }
 
+#if defined(PCSX2_PS4)
+// (AI-assisted) PS4 "JIT rápido: Seguro": write-protects the page holding a block's code instead of checking
+// the code before every run of the block, like PCSX2 does on PC. Both views (eeMem->Main and every fastmem
+// alias) must take it; release builds ignore HostSys::MemProtect failures (pxFail is empty), so mprotect is
+// checked here and a page that can't be protected stays under manual (exact) checks. Needs proper testing.
+std::atomic<u32> g_ps4_protected_pages{0}, g_ps4_protect_failures{0};
+static bool ps4_protect_view(void* host, int prot)
+{
+	return mprotect(host, __pagesize, prot) == 0;
+}
+static bool ps4_protect_fastmem(u32 mainmem_offset, int prot)
+{
+	if (!CHECK_FASTMEM)
+		return true;
+	bool ok = true;
+	for (u32 sub = 0; sub < __pagesize; sub += VTLB_PAGE_SIZE)
+	{
+		auto range = s_fastmem_physical_mapping.equal_range(mainmem_offset + sub);
+		for (auto it = range.first; it != range.second; ++it)
+		{
+			if (vtlb_IsHostAligned(it->second))
+				ok = ps4_protect_view(s_fastmem_area->OffsetPointer(it->second), prot) && ok;
+		}
+	}
+	return ok;
+}
+bool mmap_PS4ProtectCodePage(u32 paddr)
+{
+	pxAssert(eeMem);
+	paddr &= ~__pagemask;
+	const uptr ptr = (uptr)PSM(paddr);
+	if (!ptr || ptr - (uptr)eeMem->Main >= Ps2MemSize::ExposedRam)
+		return false;
+	const u32 rampage = static_cast<u32>((ptr - (uptr)eeMem->Main) >> __pageshift);
+	m_PageProtectInfo[rampage].ReverseRamMap = paddr;
+	if (m_PageProtectInfo[rampage].Mode == ProtMode_Write)
+		return true;
+	if (m_PageProtectInfo[rampage].Mode == ProtMode_Manual)
+		return false;
+	void* const host = &eeMem->Main[rampage << __pageshift];
+	if (ps4_protect_view(host, PROT_READ) && ps4_protect_fastmem(rampage << __pageshift, PROT_READ))
+	{
+		m_PageProtectInfo[rampage].Mode = ProtMode_Write;
+		g_ps4_protected_pages.fetch_add(1, std::memory_order_relaxed);
+		return true;
+	}
+	ps4_protect_view(host, PROT_READ | PROT_WRITE);
+	ps4_protect_fastmem(rampage << __pageshift, PROT_READ | PROT_WRITE);
+	m_PageProtectInfo[rampage].Mode = ProtMode_Manual;
+	if (g_ps4_protect_failures.fetch_add(1, std::memory_order_relaxed) < 4)
+		std::printf("[smc] mprotect failed for EE RAM page %08x (errno %d): manual checks for it\n", paddr, errno);
+	return false;
+}
+#endif
+
 // offset - offset of address relative to psM.
 // All recompiled blocks belonging to the page are cleared, and any new blocks recompiled
 // from code residing in this page will use manual protection.
@@ -1623,8 +1683,19 @@ static __fi void mmap_ClearCpuBlock(uint offset)
 	pxAssertMsg(m_PageProtectInfo[rampage].Mode != ProtMode_Manual,
 		"Attempted to clear a block that is already under manual protection.");
 
+#if defined(PCSX2_PS4)
+	// (AI-assisted) Checked: a page that stayed read-only would fault again at once, for ever.
+	if (!ps4_protect_view(&eeMem->Main[rampage << __pageshift], PROT_READ | PROT_WRITE) ||
+		!ps4_protect_fastmem(rampage << __pageshift, PROT_READ | PROT_WRITE))
+	{
+		std::printf("[smc] mprotect could not make EE RAM page %08x writable again (errno %d)\n",
+			rampage << __pageshift, errno);
+		std::fflush(stdout);
+	}
+#else
 	HostSys::MemProtect(&eeMem->Main[rampage << __pageshift], __pagesize, PageAccess_ReadWrite());
 	vtlb_UpdateFastmemProtection(rampage << __pageshift, __pagesize, PageAccess_ReadWrite());
+#endif
 	m_PageProtectInfo[rampage].Mode = ProtMode_Manual;
 	Cpu->Clear(m_PageProtectInfo[rampage].ReverseRamMap, __pagesize);
 }

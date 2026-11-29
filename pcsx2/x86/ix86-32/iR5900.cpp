@@ -73,6 +73,10 @@ std::atomic<int> g_orbis_rec_nocount{0};
 // on entry. The launcher may omit that prologue to measure its full cost.
 // Self-modifying guest code needs proper console testing before this is safe.
 bool g_ps4_skip_smc_checks = false;
+// (AI-assisted) "JIT rápido: Seguro" (/data/PS4SX2/vm-smc-pages): code pages are write-protected
+// (mmap_PS4ProtectCodePage, vtlb.cpp) instead of checking each block's code before every run.
+bool g_ps4_smc_page_protect = false;
+extern bool mmap_PS4ProtectCodePage(u32 paddr);
 static int s_orbis_rec_nocount = 0;
 // vk-285-28: how much of the EE code cache is in use (GSRenderer.cpp, [rec] line).
 size_t OrbisRecEEUsed(size_t* size);
@@ -2642,6 +2646,21 @@ static void memory_protect_recompiled_code(u32 startpc, u32 size)
 	// note: blocks are guaranteed to reside within the confines of a single page.
 	const vtlb_ProtectionMode PageType = (mmap_GetRamPageInfo(inpage_ptr) == ProtMode_NotRequired) ? ProtMode_NotRequired : ProtMode_Manual;
 	(void)contains_thread_stack;
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) Page mode, as PCSX2 on PC: a page that isn't under manual checks yet is made read-only and
+	// its blocks run with no check; the first write to it faults (PageFaultHandler, vtlb.cpp), clears its
+	// blocks and puts it under manual checks for good. The kernel's thread-context pages stay manual, as
+	// upstream does. A page mprotect refuses stays manual too. Needs proper testing.
+	if (g_ps4_smc_page_protect && !g_ps4_skip_smc_checks && PageType == ProtMode_Manual && !contains_thread_stack)
+	{
+		const vtlb_ProtectionMode current = mmap_GetRamPageInfo(inpage_ptr);
+		if ((current == ProtMode_None || current == ProtMode_Write) && mmap_PS4ProtectCodePage(inpage_ptr))
+		{
+			manual_page[inpage_ptr >> 12] = 0;
+			return;
+		}
+	}
+#endif
 
 	switch (PageType)
 	{
