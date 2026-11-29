@@ -2212,7 +2212,7 @@ namespace PS4GameMenu
 				else if (row == InGameRowReset)
 				{
 					draw->PathArcTo(point(cx, cy), 12.0f * scale, -0.6f, 4.4f, 20);
-					draw->PathStroke(icon_line, 0, 3.0f * scale);
+					draw->PathStroke(icon_line, 3.0f * scale); // ImGui 1.92.8: (col, thickness, flags)
 					// Arrow head at the arc's open end (angle -0.6 rad, about 1 o'clock).
 					const float ax = cx + 12.0f * 0.825f, ay = cy - 12.0f * 0.565f;
 					draw->AddTriangleFilled(point(ax - 6, ay - 4), point(ax + 6, ay - 3), point(ax + 1, ay + 6), icon_line);
