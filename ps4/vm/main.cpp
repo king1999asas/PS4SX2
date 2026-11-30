@@ -30,6 +30,7 @@
 #include "ps4/core/ThreadCPUMetricsPS4.h"
 #include "ps4/core/ThreadAffinityPS4.h"
 #include "ps4/core/CPUSamplerPS4.h"
+#include "ps4/core/GSFrameSkipPS4.h"
 #include "ps4/core/AudioStreamPS4.h"
 #include "ps4/core/ProbeLoggerPS4.h"
 #include "ps4/core/TelemetryPS4.h"
@@ -539,11 +540,12 @@ namespace SessionSummary
 		char line[512];
 		std::snprintf(line, sizeof(line),
 			"Ajustes: perfil %s · CPU EE %s · saltar ciclos %s · carga rápida %s · JIT rápido %s · lecturas GPU %s · "
-			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s · atajos del kernel %s\n",
+			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s · atajos del kernel %s · saltar fotogramas %s\n",
 			profile_names[profile], ee, ee_skip == 0 ? "no" : ee_skip == 1 ? "nivel 1" : ee_skip == 2 ? "nivel 2" : "nivel 3",
 			fast_cdvd ? "sí" : "no", fast_jit == 2 ? "máximo" : fast_jit == 1 ? "seguro" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
 			fast_math ? "rápida" : "normal", audio ? "sí" : "no", fast_boot ? "saltar" : "mostrar",
-			marker("vm-no-kernel-hle") ? "no" : "sí");
+			marker("vm-no-kernel-hle") ? "no" : "sí",
+			marker("vm-gs-frameskip-half") ? "1 de cada 2" : marker("vm-gs-frameskip-auto") ? "auto" : "no");
 		std::string text = line;
 		text += "Parches: " + join(patches) + " · Trucos: " + join(cheats) + "\n";
 		const bool diagnostics = marker("vm-ee-hotspots") || marker("vm-profile-perf") ||
@@ -1663,6 +1665,7 @@ void VMHostPoll()
 		}
 		PS4EEHotspots::LogInterval(interval);
 		PS4CPUSampler::LogInterval(interval);
+		PS4GSFrameSkip::LogInterval(interval);
 		if (PS4EEHotspots::enabled && (psxRegs.pc & 0x1fffffffu) < 0x200000u)
 		{
 			// Where the IOP sits when it hands control back to the EE (diagnostics only).
@@ -2310,6 +2313,16 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 	// /data/PS4SX2/vm-bytefill-fusion switches it back on.
 	g_ps4_bytefill_fusion = access("/data/PS4SX2/vm-bytefill-fusion", F_OK) == 0;
 #endif
+	{
+		// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp), per game.
+		const int frameskip = access("/data/PS4SX2/vm-gs-frameskip-half", F_OK) == 0 ? PS4GSFrameSkip::Half :
+		                      access("/data/PS4SX2/vm-gs-frameskip-auto", F_OK) == 0 ? PS4GSFrameSkip::Auto :
+		                                                                              PS4GSFrameSkip::Off;
+		PS4GSFrameSkip::Reset();
+		PS4GSFrameSkip::mode.store(frameskip, std::memory_order_relaxed);
+		ProbeLog("GS frame skip: %s (Saltar fotogramas)\n",
+			frameskip == PS4GSFrameSkip::Half ? "1 de cada 2" : frameskip == PS4GSFrameSkip::Auto ? "auto" : "no");
+	}
 	VMManager::ApplySettings();
 	ProbeLog("Launcher settings applied: EE rate=%d skip=%d fastCDVD=%d fastBoot=%d audio=%d readback=%d minBlend=%d fastMath=%d\n",
 		ee_cycle_rate, ee_cycle_skip, fast_cdvd ? 1 : 0, fast_boot ? 1 : 0, audio_enabled ? 1 : 0, download_mode,

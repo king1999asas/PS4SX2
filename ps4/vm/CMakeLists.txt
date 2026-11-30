@@ -299,6 +299,7 @@ add_executable(vm_boot main.cpp GameMenu.cpp CoverImage.cpp CoverDownload.cpp Re
   "${PCSX2_ROOT}/ps4/core/EEHotspotsPS4.cpp"
   "${PCSX2_ROOT}/ps4/core/ThreadAffinityPS4.cpp"
   "${PCSX2_ROOT}/ps4/core/CPUSamplerPS4.cpp"
+  "${PCSX2_ROOT}/ps4/core/GSFrameSkipPS4.cpp"
   "${PCSX2_ROOT}/ps4/core/AudioStreamPS4.cpp"
   "${PCSX2_ROOT}/ps4/core/ProbeLoggerPS4.cpp"
   "${PCSX2_ROOT}/ps4/core/TelemetryPS4.cpp"

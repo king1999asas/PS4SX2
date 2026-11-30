@@ -14,6 +14,7 @@
 
 #if defined(PCSX2_PS4_VM_BOOT)
 #include "ps4/core/GSProfilePS4.h"
+#include "ps4/core/GSFrameSkipPS4.h"
 #endif
 
 #include <algorithm>
@@ -156,6 +157,9 @@ std::string GSState::GetDrawDumpPath(const char* format, ...)
 void GSState::Reset(bool hardware_reset)
 {
 	Flush(GSFlushReason::RESET);
+#if defined(PCSX2_PS4_VM_BOOT)
+	PS4GSFrameSkip::Reset(); // (AI-assisted) "Saltar fotogramas": draw from the first frame again
+#endif
 
 	// FIXME: bios logo not shown cut in half after reset, missing graphics in GoW after first FMV
 	memset(&m_path, 0, sizeof(m_path));
@@ -2535,6 +2539,15 @@ void GSState::FlushPrim()
 		GSVertexBuff& vtx_buff = *m_vertex;
 		GSIndexBuff& idx_buff = *m_index;
 		s_n++;
+#if defined(PCSX2_PS4_VM_BOOT)
+		// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp): in a skipped game frame the draw is
+		// thrown away before any of its work (vertex trace, texture lookups, Vulkan); the vertex buffers are
+		// still kept consistent below, and register writes, transfers and CLUT loads still happen.
+		const bool ps4_frame_skipped = PS4GSFrameSkip::skipping;
+		PS4GSFrameSkip::NoteDraw();
+#else
+		constexpr bool ps4_frame_skipped = false;
+#endif
 
 		const u32 head = vtx_buff.head;
 		const u32 tail = vtx_buff.tail;
@@ -2589,6 +2602,7 @@ void GSState::FlushPrim()
 #endif
 		// Update scissor, it may have been modified by a previous draw
 		m_env.CTXT[PRIM->CTXT].UpdateScissor();
+		if (!ps4_frame_skipped)
 		{
 			PS4_GS_SCOPE(VertexTrace);
 			m_vt.Update(vtx_buff.buff, idx_buff.buff, vtx_buff.tail, idx_buff.tail, GSUtil::GetPrimClass(PRIM->PRIM));
@@ -2598,7 +2612,7 @@ void GSState::FlushPrim()
 		// Helps Manhunt (lights shining through objects).
 		// Can help with some alignment issues when upscaling too, and is for both Software and Hardware renderers.
 		// Sometimes hardware doesn't get affected, likely due to the difference in how GPU's handle textures (Persona minimap).
-		if (PRIM->TME && (GSUtil::GetPrimClass(PRIM->PRIM) == GS_PRIM_CLASS::GS_SPRITE_CLASS || m_vt.m_eq.z))
+		if (!ps4_frame_skipped && PRIM->TME && (GSUtil::GetPrimClass(PRIM->PRIM) == GS_PRIM_CLASS::GS_SPRITE_CLASS || m_vt.m_eq.z))
 		{
 			if (!PRIM->FST) // STQ's
 			{
@@ -2639,7 +2653,7 @@ void GSState::FlushPrim()
 		}
 
 		// Skip draw if Z test is enabled, but set to fail all pixels.
-		const bool skip_draw = (m_context->TEST.ZTE && m_context->TEST.ZTST == ZTST_NEVER);
+		const bool skip_draw = ps4_frame_skipped || (m_context->TEST.ZTE && m_context->TEST.ZTST == ZTST_NEVER);
 		m_quad_check_valid = false;
 		m_quad_check_valid_shuffle = false;
 		m_drawlist.clear();
@@ -3680,6 +3694,9 @@ int GSState::Defrost(const freezeData* fd)
 {
 	if (!fd || !fd->data || fd->size == 0)
 		return -1;
+#if defined(PCSX2_PS4_VM_BOOT)
+	PS4GSFrameSkip::Reset(); // (AI-assisted) "Saltar fotogramas": a loaded state is drawn from its first frame
+#endif
 
 	u8* data = fd->data;
 

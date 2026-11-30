@@ -7,6 +7,9 @@
 #include "Gif_Unit.h"
 #include "MTGS.h"
 #include "VMManager.h"
+#if defined(PCSX2_PS4_VM_BOOT)
+#include "ps4/core/GSFrameSkipPS4.h"
+#endif
 
 #include <list>
 
@@ -147,6 +150,15 @@ __fi void gsWrite16(u32 mem, u16 value)
 	*(u16*)PS2GS_BASE(mem) = value;
 }
 
+#if defined(PCSX2_PS4_VM_BOOT)
+// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp): a new display frame pointer is the game's flip.
+static __fi void PS4NoteDisplayWrite(u32 mem, u64 value)
+{
+	if (mem == GS_DISPFB1 || mem == GS_DISPFB2)
+		PS4GSFrameSkip::OnDisplayWrite(mem, value, *(u64*)PS2GS_BASE(mem));
+}
+#endif
+
 //////////////////////////////////////////////////////////////////////////
 // GS Write 32 bit
 
@@ -166,6 +178,9 @@ __fi void gsWrite32(u32 mem, u32 value)
 		return;
 	}
 
+#if defined(PCSX2_PS4_VM_BOOT)
+	PS4NoteDisplayWrite(mem, (*(u64*)PS2GS_BASE(mem) & ~0xffffffffull) | value);
+#endif
 	*(u32*)PS2GS_BASE(mem) = value;
 }
 
@@ -182,6 +197,9 @@ void gsWrite64_generic( u32 mem, u64 value )
 void gsWrite64_page_00( u32 mem, u64 value )
 {
 	s_GSRegistersWritten |= (mem == GS_DISPFB1 || mem == GS_DISPFB2 || mem == GS_PMODE);
+#if defined(PCSX2_PS4_VM_BOOT)
+	PS4NoteDisplayWrite(mem, value);
+#endif
 	bool reqUpdate = false;
 	if (mem == GS_SMODE1 || mem == GS_SMODE2)
 	{
@@ -233,6 +251,9 @@ void gsWrite64_page_01( u32 mem, u64 value )
 
 void TAKES_R128 gsWrite128_page_00( u32 mem, r128 value )
 {
+#if defined(PCSX2_PS4_VM_BOOT)
+	PS4NoteDisplayWrite(mem, r128_to_u64(value));
+#endif
 	gsWrite128_generic( mem, value );
 }
 

@@ -23,6 +23,8 @@
 #include <vector>
 
 extern void ProbeLog(const char*, ...);
+extern "C" int32_t sceKernelGetModuleList(int32_t* handles, size_t count, size_t* available);
+extern "C" int32_t sceKernelGetModuleInfo(int32_t handle, void* info);
 
 // The anchor make-syms.py looks up: its address here minus its ELF address is the eboot's load offset.
 extern "C" __attribute__((noinline, used)) void PS4CPUSamplerAnchor()
@@ -198,7 +200,72 @@ namespace PS4CPUSampler
 			KindVU1Rec = -5,
 			KindOther = -6, // not in the eboot's table: system modules, other code
 			KindCallerBase = -(1LL << 32), // KindCallerBase - symbol: a system module called from that function
+			KindModuleBase = -(1LL << 40), // KindModuleBase - module: in that system module (caller not eboot code)
+			KindUnknownBase = -(1LL << 50), // KindUnknownBase - (rip >> 20): nowhere known, by 1 MiB
 		};
+		bool IsCallerKey(int64_t key) { return key <= KindCallerBase && key > KindModuleBase; }
+		bool IsModuleKey(int64_t key) { return key <= KindModuleBase && key > KindUnknownBase; }
+		bool IsUnknownKey(int64_t key) { return key <= KindUnknownBase; }
+
+		// The loaded system modules (PRX), from the kernel's module list: where an unnamed sample is.
+		struct ModuleSegment
+		{
+			void* address;
+			uint32_t size;
+			int32_t prot;
+		};
+		struct ModuleInfo // sceKernelGetModuleInfo's layout (the DolphinPS4 sampler's)
+		{
+			size_t size;
+			char name[256];
+			ModuleSegment segments[4];
+			uint32_t segment_count;
+			uint8_t fingerprint[20];
+		};
+		struct Module
+		{
+			uint64_t lo, hi;
+			char name[48];
+		};
+		std::vector<Module> s_modules;
+		size_t s_modules_listed = 0;
+
+		void RefreshModules()
+		{
+			int32_t handles[256];
+			size_t count = 0;
+			if (sceKernelGetModuleList(handles, 256, &count) != 0 || count == s_modules_listed)
+				return;
+			s_modules_listed = count;
+			s_modules.clear();
+			for (size_t m = 0; m < count && m < 256; m++)
+			{
+				ModuleInfo info;
+				std::memset(&info, 0, sizeof(info));
+				info.size = sizeof(info);
+				if (sceKernelGetModuleInfo(handles[m], &info) != 0)
+					continue;
+				for (uint32_t g = 0; g < info.segment_count && g < 4; g++)
+				{
+					if (!(info.segments[g].prot & 4)) // executable segments only
+						continue;
+					Module module;
+					module.lo = reinterpret_cast<uintptr_t>(info.segments[g].address);
+					module.hi = module.lo + info.segments[g].size;
+					std::snprintf(module.name, sizeof(module.name), "%.47s", info.name);
+					s_modules.push_back(module);
+				}
+			}
+			ProbeLog("CPU sampler: %zu executable module segments\n", s_modules.size());
+		}
+
+		int64_t ClassifyUnnamed(uint64_t rip)
+		{
+			for (size_t m = 0; m < s_modules.size(); m++)
+				if (rip >= s_modules[m].lo && rip < s_modules[m].hi)
+					return KindModuleBase - static_cast<int64_t>(m);
+			return KindUnknownBase - static_cast<int64_t>(rip >> 20);
+		}
 
 		int64_t Classify(uint64_t rip)
 		{
@@ -219,7 +286,7 @@ namespace PS4CPUSampler
 			if (in(SysMemory::GetIOPRec(), SysMemory::GetIOPRecEnd()))
 				return KindIOPRec;
 			const int symbol = FindSymbol(rip - static_cast<uint64_t>(s_load_offset));
-			return symbol >= 0 ? symbol : KindOther;
+			return symbol >= 0 ? symbol : ClassifyUnnamed(rip);
 		}
 
 		std::vector<int64_t> s_keys; // work buffer (heartbeat thread)
@@ -312,6 +379,7 @@ namespace PS4CPUSampler
 		// Let a handler that read the old buffer index finish its store.
 		const timespec settle = {0, 2000000};
 		nanosleep(&settle, nullptr);
+		RefreshModules();
 		for (int i = 0; i < count; i++)
 		{
 			ThreadSlot& t = s_threads[i];
@@ -346,23 +414,39 @@ namespace PS4CPUSampler
 						return 100.0 * e.count / n;
 				return 0.0;
 			};
-			unsigned in_system = 0; // system modules, charged to their eboot caller
+			unsigned in_system = 0, in_modules = 0, unknown = 0; // charged to an eboot caller / in a module / nowhere
 			for (const Entry& e : entries)
-				if (e.key <= KindCallerBase)
-					in_system += e.count;
+			{
+				in_system += IsCallerKey(e.key) ? e.count : 0;
+				in_modules += IsModuleKey(e.key) ? e.count : 0;
+				unknown += IsUnknownKey(e.key) ? e.count : 0;
+			}
 			ProbeLog("CPU samples: thread=%s seconds=%.2f samples=%u per_second=%.0f jit_ee=%.1f%% jit_iop=%.1f%% "
-					 "jit_vu0=%.1f%% jit_vu1=%.1f%% system_calls=%.1f%% unnamed=%.1f%%\n",
+					 "jit_vu0=%.1f%% jit_vu1=%.1f%% system_calls=%.1f%% modules=%.1f%% unknown=%.1f%% unnamed=%.1f%%\n",
 				t.name, seconds, n, n / seconds, share(KindEERec, entries), share(KindIOPRec, entries),
-				share(KindVU0Rec, entries), share(KindVU1Rec, entries), 100.0 * in_system / n, share(KindOther, entries));
+				share(KindVU0Rec, entries), share(KindVU1Rec, entries), 100.0 * in_system / n, 100.0 * in_modules / n,
+				100.0 * unknown / n, share(KindOther, entries));
 			std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.count > b.count; });
 			int shown = 0;
 			for (const Entry& e : entries)
 			{
-				const bool via_system = e.key <= KindCallerBase;
-				if (e.key < 0 && !via_system)
+				const bool via_system = IsCallerKey(e.key);
+				if (e.key < 0 && !via_system && !IsModuleKey(e.key) && !IsUnknownKey(e.key))
 					continue;
 				if (shown++ >= 30 || e.count < 2)
 					break;
+				if (IsModuleKey(e.key))
+				{
+					ProbeLog("CPU sample: thread=%s pct=%.1f fn=[módulo %s]\n", t.name, 100.0 * e.count / n,
+						s_modules[static_cast<size_t>(KindModuleBase - e.key)].name);
+					continue;
+				}
+				if (IsUnknownKey(e.key))
+				{
+					ProbeLog("CPU sample: thread=%s pct=%.1f fn=[desconocido 0x%llx]\n", t.name, 100.0 * e.count / n,
+						static_cast<unsigned long long>(KindUnknownBase - e.key) << 20);
+					continue;
+				}
 				const Symbol& s = s_symbols[static_cast<size_t>(via_system ? KindCallerBase - e.key : e.key)];
 				ProbeLog("CPU sample: thread=%s pct=%.1f fn=%s%.150s\n", t.name, 100.0 * e.count / n,
 					via_system ? "[sistema] " : "", &s_names[s.name]);

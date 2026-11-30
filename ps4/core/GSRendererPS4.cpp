@@ -16,6 +16,9 @@
 #include "PerformanceMetrics.h"
 #include "pcsx2/Config.h"
 #include "VMManager.h"
+#if defined(PCSX2_PS4_VM_BOOT)
+#include "ps4/core/GSFrameSkipPS4.h"
+#endif
 
 #include "common/FileSystem.h"
 #include "common/Image.h"
@@ -670,6 +673,19 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 		}
 	}
 
+#endif
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp): the buffer on screen holds a frame whose
+	// draws were skipped; keep presenting the last drawn one, without building the output from that buffer.
+	if (PS4GSFrameSkip::DisplaySkipped())
+	{
+		m_last_draw_n = s_n;
+		m_last_transfer_n = s_transfer_n;
+		if (BeginPresentFrame(true))
+			EndPresentFrame();
+		PerformanceMetrics::Update(registers_written, fb_sprite_frame, true);
+		return;
+	}
 #endif
 	const bool blank_frame = !Merge(field);
 
