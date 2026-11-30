@@ -2649,8 +2649,12 @@ bool GSDeviceVK::PS4CompleteDeferredFlip(u64 timeout_ns)
 	return true;
 }
 
-// (AI-assisted) For the MTGS loop before it sleeps: a non-blocking check, since the EE may be
-// waiting for this thread to go idle (WaitGS).
+// (AI-assisted) For the MTGS loop before it sleeps. PKG-91: a wait, as it was in practice until PKG-90 (this
+// driver answers a zero-timeout fence check of a fence in flight with VK_ERROR_UNKNOWN, -13, and that went on to
+// the blocking wait). With a check that doesn't block, a frame presented just before the GS thread went to
+// sleep stayed unflipped until new work came: in the paused L3+R3 menu, where a present comes only with a
+// button, the screen showed the menu one step behind (X acted on the row below the one shown). The GS thread
+// has nothing else to do here, and the wait is the frame's remaining GPU time.
 void PS4GSPollDeferredFlip()
 {
 	if (!g_gs_device || g_gs_device->GetRenderAPI() != RenderAPI::Vulkan)
@@ -2658,7 +2662,7 @@ void PS4GSPollDeferredFlip()
 	GSDeviceVK* const dev = GSDeviceVK::GetInstance();
 	if (dev->PS4HasDeferredFlip())
 	{
-		const bool ok = dev->PS4CompleteDeferredFlip(0);
+		const bool ok = dev->PS4CompleteDeferredFlip(UINT64_MAX);
 		if (!ok)
 		{
 			extern void ProbeLog(const char* format, ...);
@@ -8044,6 +8048,15 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 	GSTextureVK* colclip_rt = static_cast<GSTextureVK*>(g_gs_device->GetColorClipTexture());
 
 	// stream buffer in first, in case we need to exec
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) diagnostics: the draw's phases, timed together on 1 draw in 64 (GSProfilePS4.h): the state
+	// set-up (constant buffers, textures, pipeline selector), the render pass and targets, the vertex upload,
+	// the pipeline and descriptor binding, the draw commands, and what follows (second passes).
+	PS4GSProfile::PhaseScope ps4_phase(PS4GSProfile::VKSetup);
+#define PS4_VK_PHASE(kind) ps4_phase.Switch(PS4GSProfile::kind)
+#else
+#define PS4_VK_PHASE(kind) do { } while (0)
+#endif
 	SetVSConstantBuffer(config.cb_vs);
 	SetPSConstantBuffer(config.cb_ps);
 
@@ -8086,6 +8099,7 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 	// figure out the pipeline
 	PipelineSelector& pipe = m_pipeline_selector;
 	UpdateHWPipelineSelector(config, pipe);
+	PS4_VK_PHASE(VKPass);
 
 	// now blit the colclip texture back to the original target
 	if (colclip_rt)
@@ -8400,13 +8414,19 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 	}
 
 	// VB/IB upload, if we did DATE setup and it's not colclip hw this has already been done
+	PS4_VK_PHASE(VKUpload);
 	if (!date_image || colclip_rt)
 		UploadHWDrawVerticesAndIndices(config);
 
 	// now we can do the actual draw
-	if (BindDrawPipeline(pipe))
+	PS4_VK_PHASE(VKBind);
+	const bool ps4_bound = BindDrawPipeline(pipe);
+	PS4_VK_PHASE(VKSend);
+	if (ps4_bound)
 		SendHWDraw(config, pipe.IsRTFeedbackLoop() ? draw_rt : nullptr, pipe.IsDepthFeedbackLoop() ? draw_ds : nullptr,
 			config.require_one_barrier, config.require_full_barrier);
+	PS4_VK_PHASE(VKAfter);
+#undef PS4_VK_PHASE
 
 	// blend second pass
 	if (config.blend_multi_pass.enable)

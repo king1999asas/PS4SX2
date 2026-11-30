@@ -39,6 +39,15 @@ namespace PS4GSProfile
 		StreamWait,     // VKStreamBuffer: waiting for the GPU to free stream buffer space (every call)
 		FlipPoll,       // PS4CompleteDeferredFlip's non-blocking path once the fence reads as done (every call)
 		BlankFlip,      // RenderBlankFrame: waiting for the previous frame's flip (every call)
+		// GSDeviceVK::RenderHW's phases (PhaseScope, 1 draw in 64): state set-up (constant buffers, textures,
+		// pipeline selector), render pass and targets, vertex/index upload, pipeline and descriptor binding,
+		// the draw commands, and the rest (second passes).
+		VKSetup,
+		VKPass,
+		VKUpload,
+		VKBind,
+		VKSend,
+		VKAfter,
 		Count
 	};
 	enum GIFKind
@@ -104,6 +113,56 @@ namespace PS4GSProfile
 		}
 		Scope(const Scope&) = delete;
 		Scope& operator=(const Scope&) = delete;
+	};
+	// (AI-assisted) Consecutive phases of one call, all timed on the same 1 call in 64 (chosen when the first
+	// one starts): each phase counts every call; the timed calls add samples and time.
+	class PhaseScope
+	{
+		Kind m_kind;
+		bool m_timed = false;
+		Common::Timer::Value m_start = 0;
+		static void Record(Kind kind, Common::Timer::Value duration)
+		{
+			auto& c = counters[kind];
+			++c.samples;
+			c.elapsed += duration;
+			if (duration > c.maximum)
+				c.maximum = duration;
+		}
+
+	public:
+		explicit PhaseScope(Kind kind)
+			: m_kind(kind)
+		{
+			if (!enabled)
+				return;
+			auto& c = counters[kind];
+			++c.calls;
+			c.random = c.random * 1664525U + 1013904223U;
+			m_timed = (c.random >> 26) == 0;
+			if (m_timed)
+				m_start = Common::Timer::GetCurrentValue();
+		}
+		void Switch(Kind next)
+		{
+			if (!enabled)
+				return;
+			++counters[next].calls;
+			if (m_timed)
+			{
+				const auto now = Common::Timer::GetCurrentValue();
+				Record(m_kind, now - m_start);
+				m_start = now;
+			}
+			m_kind = next;
+		}
+		~PhaseScope()
+		{
+			if (enabled && m_timed)
+				Record(m_kind, Common::Timer::GetCurrentValue() - m_start);
+		}
+		PhaseScope(const PhaseScope&) = delete;
+		PhaseScope& operator=(const PhaseScope&) = delete;
 	};
 	class GIFScope
 	{
