@@ -200,7 +200,7 @@ namespace PS4CPUSampler
 			KindVU1Rec = -5,
 			KindOther = -6, // not in the eboot's table: system modules, other code
 			KindCallerBase = -(1LL << 32), // KindCallerBase - symbol: a system module called from that function
-			KindModuleBase = -(1LL << 40), // KindModuleBase - module: in that system module (caller not eboot code)
+			KindModuleBase = -(1LL << 40), // KindModuleBase - (module << 20 | offset / 64): in that system module
 			KindUnknownBase = -(1LL << 50), // KindUnknownBase - (rip >> 20): nowhere known, by 1 MiB
 		};
 		bool IsCallerKey(int64_t key) { return key <= KindCallerBase && key > KindModuleBase; }
@@ -263,7 +263,7 @@ namespace PS4CPUSampler
 		{
 			for (size_t m = 0; m < s_modules.size(); m++)
 				if (rip >= s_modules[m].lo && rip < s_modules[m].hi)
-					return KindModuleBase - static_cast<int64_t>(m);
+					return KindModuleBase - static_cast<int64_t>((m << 20) | (((rip - s_modules[m].lo) >> 6) & 0xfffffu));
 			return KindUnknownBase - static_cast<int64_t>(rip >> 20);
 		}
 
@@ -437,8 +437,11 @@ namespace PS4CPUSampler
 					break;
 				if (IsModuleKey(e.key))
 				{
-					ProbeLog("CPU sample: thread=%s pct=%.1f fn=[módulo %s]\n", t.name, 100.0 * e.count / n,
-						s_modules[static_cast<size_t>(KindModuleBase - e.key)].name);
+					// By 64-byte block: one hot block right after a syscall would mean the signal only lands when
+					// the thread enters the kernel, not where it spends its time.
+					const uint64_t code = static_cast<uint64_t>(KindModuleBase - e.key);
+					ProbeLog("CPU sample: thread=%s pct=%.1f fn=[módulo %s +0x%llx]\n", t.name, 100.0 * e.count / n,
+						s_modules[static_cast<size_t>(code >> 20)].name, static_cast<unsigned long long>((code & 0xfffffu) << 6));
 					continue;
 				}
 				if (IsUnknownKey(e.key))

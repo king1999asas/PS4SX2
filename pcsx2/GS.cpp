@@ -156,6 +156,8 @@ static __fi void PS4NoteDisplayWrite(u32 mem, u64 value)
 {
 	if (mem == GS_DISPFB1 || mem == GS_DISPFB2)
 		PS4GSFrameSkip::OnDisplayWrite(mem, value, *(u64*)PS2GS_BASE(mem));
+	else if (mem == GS_PMODE)
+		PS4GSFrameSkip::OnPmodeWrite();
 }
 #endif
 

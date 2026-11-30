@@ -677,6 +677,7 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 #if defined(PCSX2_PS4_VM_BOOT)
 	// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp): the buffer on screen holds a frame whose
 	// draws were skipped; keep presenting the last drawn one, without building the output from that buffer.
+	PS4GSFrameSkip::NoteVSync();
 	if (PS4GSFrameSkip::DisplaySkipped())
 	{
 		m_last_draw_n = s_n;

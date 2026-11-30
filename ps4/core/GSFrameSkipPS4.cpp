@@ -17,36 +17,41 @@ namespace PS4GSFrameSkip
 
 	namespace
 	{
-		// The DISPFB frame pointers the EE last wrote (EE thread).
-		unsigned s_fbp[2] = {~0u, ~0u};
+		enum FlipSource : int
+		{
+			FlipChanged = 0, // DISPFB pointed elsewhere
+			FlipSame = 1,    // DISPFB rewritten with the same value
+			FlipBlit = 2,    // first draw away from the displayed buffer
+		};
 
 		// GS thread.
 		bool s_display_skipped = false;
 		unsigned s_draws_since_flip = 0;
+		bool s_prev_draw_to_display = false;
 		unsigned long long s_flip_tsc = 0;
 		unsigned long long s_flip_idle = 0;
 		bool s_have_flip = false;
+		unsigned s_vsync_count = 0;
+		unsigned s_last_changed_vsync = 0, s_last_same_vsync = 0, s_last_accept_vsync = 0;
+		bool s_seen_changed = false, s_seen_same = false;
+		// Same-value rewrites on (nearly) every vsync aren't frame ends: a 25 fps game would be cut in two.
+		bool s_same_this_vsync = false, s_same_every_vsync = false;
+		unsigned s_window_vsyncs = 0, s_window_same = 0;
+		constexpr unsigned TrustVSyncs = 100; // a better source seen within ~2 s wins
 
-		// Counters for the log (GS thread writes, heartbeat reads: approximate is fine).
-		std::atomic<unsigned> s_flips{0}, s_skipped_frames{0}, s_drawn_frames{0}, s_skipped_draws{0}, s_present_skips{0};
+		// Counters for the log (written by the GS or EE thread, read by the heartbeat: approximate is fine).
+		std::atomic<unsigned> s_ee_writes{0}, s_ee_changes{0}, s_ee_pmode{0};
+		std::atomic<unsigned> s_flips[3] = {}, s_skipped_frames{0}, s_drawn_frames{0}, s_skipped_draws{0},
+			s_present_skips{0}, s_display_draws{0};
 		std::atomic<unsigned long long> s_busy_permille_sum{0};
 		std::atomic<unsigned> s_busy_samples{0};
 
 		// Auto: the share of the last drawn frame's time the GS thread spent working, from which it skips the next.
 		constexpr unsigned BusySkipPermille = 920;
 
-		void OnFlip()
+		void AcceptFlip(int source)
 		{
 			const int current = mode.load(std::memory_order_relaxed);
-			if (current == Off)
-			{
-				skipping = false;
-				s_display_skipped = false;
-				return;
-			}
-			// DISPFB1 and DISPFB2 both change at one flip: the second post finds no draws since the first.
-			if (s_draws_since_flip == 0 && s_have_flip)
-				return;
 			const unsigned long long now = __builtin_ia32_rdtsc();
 			const unsigned long long idle = g_orbis_gs_idle_ticks;
 			unsigned busy = 0;
@@ -56,7 +61,7 @@ namespace PS4GSFrameSkip
 				const unsigned long long idle_span = idle - s_flip_idle;
 				busy = idle_span >= span ? 0u : static_cast<unsigned>(1000ull - idle_span * 1000ull / span);
 			}
-			s_flips.fetch_add(1, std::memory_order_relaxed);
+			s_flips[source].fetch_add(1, std::memory_order_relaxed);
 			// The frame that just ended is the one on screen from now on.
 			s_display_skipped = skipping;
 			if (skipping)
@@ -81,7 +86,46 @@ namespace PS4GSFrameSkip
 			s_flip_idle = idle;
 			s_draws_since_flip = 0;
 			s_have_flip = true;
+			s_last_accept_vsync = s_vsync_count;
 		}
+
+		void OnFlip(int source)
+		{
+			if (mode.load(std::memory_order_relaxed) == Off)
+			{
+				skipping = false;
+				s_display_skipped = false;
+				return;
+			}
+			if (source == FlipChanged)
+			{
+				s_seen_changed = true;
+				s_last_changed_vsync = s_vsync_count;
+			}
+			else if (source == FlipSame)
+			{
+				s_same_this_vsync = true;
+				// Trusted only when the game doesn't flip by pointing DISPFB elsewhere, nor rewrites it every vsync.
+				if ((s_seen_changed && s_vsync_count - s_last_changed_vsync < TrustVSyncs) || s_same_every_vsync)
+					return;
+				s_seen_same = true;
+				s_last_same_vsync = s_vsync_count;
+			}
+			else if ((s_seen_changed && s_vsync_count - s_last_changed_vsync < TrustVSyncs) ||
+					 (s_seen_same && s_vsync_count - s_last_same_vsync < TrustVSyncs))
+				return; // a display write marks the frames
+			// DISPFB1 and DISPFB2 both written at one flip: the second finds no draws since the first.
+			if (s_draws_since_flip == 0 && s_have_flip)
+				return;
+			// A copied frame ends at most once per vsync: several bursts of draws to the screen in one frame
+			// (the copy, then the HUD on top) must not cut it.
+			if (source == FlipBlit && s_have_flip && s_last_accept_vsync == s_vsync_count)
+				return;
+			AcceptFlip(source);
+		}
+
+		void OnFlipChanged() { OnFlip(FlipChanged); }
+		void OnFlipSame() { OnFlip(FlipSame); }
 	} // namespace
 
 	void Reset()
@@ -89,30 +133,56 @@ namespace PS4GSFrameSkip
 		skipping = false;
 		s_display_skipped = false;
 		s_draws_since_flip = 0;
+		s_prev_draw_to_display = false;
 		s_have_flip = false;
-		s_fbp[0] = s_fbp[1] = ~0u;
+		s_seen_changed = s_seen_same = false;
+		s_same_this_vsync = s_same_every_vsync = false;
+		s_window_vsyncs = s_window_same = 0;
 	}
 
 	void OnDisplayWrite(unsigned mem, unsigned long long value, unsigned long long old_value)
 	{
+		(void)mem;
 		if (mode.load(std::memory_order_relaxed) == Off)
 			return;
-		// Only a new frame pointer (FBP, bits 0-8) is a flip: some games rewrite DISPFB every field to move it by
-		// half a line, which must not cut a frame in two.
-		const unsigned index = (mem & 0x20u) ? 1u : 0u; // DISPFB1 at 0x12000070, DISPFB2 at 0x12000090
-		const unsigned fbp = static_cast<unsigned>(value & 0x1ffu);
-		const bool changed = fbp != static_cast<unsigned>(old_value & 0x1ffu) || s_fbp[index] == ~0u;
-		s_fbp[index] = fbp;
-		if (!changed)
-			return;
-		MTGS::RunOnGSThread(&OnFlip);
+		// The fields that choose what is shown: FBP (bits 0-8), DBX (32-42) and DBY (43-53).
+		constexpr unsigned long long where = 0x1ffull | (0x7ffull << 32) | (0x7ffull << 43);
+		const bool changed = ((value ^ old_value) & where) != 0;
+		s_ee_writes.fetch_add(1, std::memory_order_relaxed);
+		if (changed)
+			s_ee_changes.fetch_add(1, std::memory_order_relaxed);
+		MTGS::RunOnGSThread(changed ? &OnFlipChanged : &OnFlipSame);
 	}
 
-	void NoteDraw()
+	void OnPmodeWrite()
 	{
+		if (mode.load(std::memory_order_relaxed) != Off)
+			s_ee_pmode.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void NoteDraw(bool to_display)
+	{
+		if (to_display)
+			s_display_draws.fetch_add(1, std::memory_order_relaxed);
+		else if (s_prev_draw_to_display)
+			OnFlip(FlipBlit); // the finished frame was copied to the screen: this draw starts the next one
+		s_prev_draw_to_display = to_display;
 		s_draws_since_flip++;
 		if (skipping)
 			s_skipped_draws.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void NoteVSync()
+	{
+		s_vsync_count++;
+		s_window_vsyncs++;
+		s_window_same += s_same_this_vsync ? 1u : 0u;
+		s_same_this_vsync = false;
+		if (s_window_vsyncs >= 50)
+		{
+			s_same_every_vsync = s_window_same >= 45;
+			s_window_vsyncs = s_window_same = 0;
+		}
 	}
 
 	bool DisplaySkipped()
@@ -128,17 +198,24 @@ namespace PS4GSFrameSkip
 		const int current = mode.load(std::memory_order_relaxed);
 		if (current == Off || seconds <= 0.0)
 			return;
-		const unsigned flips = s_flips.exchange(0, std::memory_order_relaxed);
+		const unsigned changed = s_flips[FlipChanged].exchange(0, std::memory_order_relaxed);
+		const unsigned same = s_flips[FlipSame].exchange(0, std::memory_order_relaxed);
+		const unsigned blit = s_flips[FlipBlit].exchange(0, std::memory_order_relaxed);
 		const unsigned skipped = s_skipped_frames.exchange(0, std::memory_order_relaxed);
 		const unsigned drawn = s_drawn_frames.exchange(0, std::memory_order_relaxed);
 		const unsigned draws = s_skipped_draws.exchange(0, std::memory_order_relaxed);
 		const unsigned presents = s_present_skips.exchange(0, std::memory_order_relaxed);
+		const unsigned display_draws = s_display_draws.exchange(0, std::memory_order_relaxed);
+		const unsigned writes = s_ee_writes.exchange(0, std::memory_order_relaxed);
+		const unsigned changes = s_ee_changes.exchange(0, std::memory_order_relaxed);
+		const unsigned pmode = s_ee_pmode.exchange(0, std::memory_order_relaxed);
 		const unsigned long long busy_sum = s_busy_permille_sum.exchange(0, std::memory_order_relaxed);
 		const unsigned busy_n = s_busy_samples.exchange(0, std::memory_order_relaxed);
-		ProbeLog("GS frame skip: mode=%s flips_per_second=%.1f drawn=%u skipped=%u (%.0f%%) skipped_draws_per_second=%.0f "
-				 "unpresented_vsyncs=%u gs_busy_drawn_frames=%.0f%%\n",
-			current == Auto ? "auto" : "half", flips / seconds, drawn, skipped,
+		ProbeLog("GS frame skip: mode=%s frames_per_second=%.1f (pointer=%u same_value=%u copy=%u) drawn=%u skipped=%u "
+				 "(%.0f%%) skipped_draws_per_second=%.0f unpresented_vsyncs=%u gs_busy_drawn_frames=%.0f%% | "
+				 "dispfb_writes=%u changes=%u pmode_writes=%u draws_to_display=%u same_every_vsync=%d\n",
+			current == Auto ? "auto" : "half", (changed + same + blit) / seconds, changed, same, blit, drawn, skipped,
 			(drawn + skipped) ? 100.0 * skipped / (drawn + skipped) : 0.0, draws / seconds, presents,
-			busy_n ? busy_sum / (10.0 * busy_n) : 0.0);
+			busy_n ? busy_sum / (10.0 * busy_n) : 0.0, writes, changes, pmode, display_draws, s_same_every_vsync ? 1 : 0);
 	}
 } // namespace PS4GSFrameSkip

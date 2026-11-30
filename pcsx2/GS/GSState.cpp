@@ -2526,12 +2526,18 @@ void GSState::FlushPrim()
 		m_texflush_flag = PRIM->TME ? false : m_texflush_flag;
 
 		// internal frame rate detection based on sprite blits to the display framebuffer
+#if defined(PCSX2_PS4_VM_BOOT)
+		bool ps4_to_display = false;
+#endif
 		{
 			const u32 FRAME_FBP = m_context->FRAME.FBP;
 			if ((m_regs->DISP[0].DISPFB.FBP == FRAME_FBP && m_regs->PMODE.EN1) ||
 				(m_regs->DISP[1].DISPFB.FBP == FRAME_FBP && m_regs->PMODE.EN2))
 			{
 				g_perfmon.AddDisplayFramebufferSpriteBlit();
+#if defined(PCSX2_PS4_VM_BOOT)
+				ps4_to_display = true;
+#endif
 			}
 		}
 
@@ -2543,8 +2549,8 @@ void GSState::FlushPrim()
 		// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp): in a skipped game frame the draw is
 		// thrown away before any of its work (vertex trace, texture lookups, Vulkan); the vertex buffers are
 		// still kept consistent below, and register writes, transfers and CLUT loads still happen.
+		PS4GSFrameSkip::NoteDraw(ps4_to_display); // may start the next frame (a copied frame ends here)
 		const bool ps4_frame_skipped = PS4GSFrameSkip::skipping;
-		PS4GSFrameSkip::NoteDraw();
 #else
 		constexpr bool ps4_frame_skipped = false;
 #endif

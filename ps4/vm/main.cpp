@@ -155,6 +155,11 @@ static bool s_use_vulkan_selector = false;
 static u32 s_previous_pad_buttons = 0;
 static u32 s_previous_pad_stick_directions = 0;
 static u32 s_previous_host_buttons = 0;
+// (AI-assisted) The last controller state read, kept for a moment when a read fails, and the failures (heartbeat).
+static OrbisPadData s_last_good_pad{};
+static double s_last_good_pad_time = -1.0;
+static unsigned s_pad_read_failures = 0, s_pad_read_retries = 0;
+static unsigned s_previous_trigger_bits = 0;
 static u32 s_blocked_pad_buttons = 0;
 static bool s_menu_chord_latched = false;
 static bool s_game_menu_open = false;
@@ -1280,6 +1285,18 @@ static void VMHostUpdateController(const OrbisPadData& data)
 				s_run_timer.GetTimeSeconds(), stick_directions, data.leftStick.x, data.leftStick.y);
 	}
 
+	// Triggers: log when each one crosses "pressed" (analog over 1/4, or its digital bit), to check L2/R2.
+	const unsigned trigger_bits = ((data.analogButtons.l2 > 64) ? 1u : 0u) | ((data.buttons & ORBIS_PAD_BUTTON_L2) ? 2u : 0u) |
+		((data.analogButtons.r2 > 64) ? 4u : 0u) | ((data.buttons & ORBIS_PAD_BUTTON_R2) ? 8u : 0u);
+	if (trigger_bits != s_previous_trigger_bits)
+	{
+		s_previous_trigger_bits = trigger_bits;
+		if (s_game_session)
+			ProbeLog("Controller input: t=%.3f triggers L2=%u%s R2=%u%s\n", s_run_timer.GetTimeSeconds(),
+				data.analogButtons.l2, (data.buttons & ORBIS_PAD_BUTTON_L2) ? "+bit" : "", data.analogButtons.r2,
+				(data.buttons & ORBIS_PAD_BUTTON_R2) ? "+bit" : "");
+	}
+
 	if (PadBase* pad = Pad::GetPad(0))
 	{
 		pad->SetRawAnalogs(
@@ -1666,6 +1683,12 @@ void VMHostPoll()
 		PS4EEHotspots::LogInterval(interval);
 		PS4CPUSampler::LogInterval(interval);
 		PS4GSFrameSkip::LogInterval(interval);
+		if (s_pad_read_failures || s_pad_read_retries)
+		{
+			ProbeLog("Controller reads: failed=%u retried=%u in %.1f s (a failed read keeps the last state for 0.25 s)\n",
+				s_pad_read_failures, s_pad_read_retries, interval);
+			s_pad_read_failures = s_pad_read_retries = 0;
+		}
 		if (PS4EEHotspots::enabled && (psxRegs.pc & 0x1fffffffu) < 0x200000u)
 		{
 			// Where the IOP sits when it hands control back to the EE (diagnostics only).
@@ -1736,9 +1759,38 @@ void VMHostPoll()
 		PS4ProbeLogger::LogStatus();
 	}
 	OrbisPadData buttons{};
-	const bool pad_read = s_pad >= 0 && scePadReadState(s_pad, &buttons) == 0 && buttons.connected;
-	if (!pad_read)
+	bool pad_read = false;
+	if (s_pad >= 0)
+	{
+		// (AI-assisted) With full diagnostics the CPU sampler signals this thread; keep that off the pad read,
+		// retry a failed read once, and keep the last good state for up to 0.25 s, so a single failed read no
+		// longer releases every held button (L2/R2 included) for a moment.
+		PS4CPUSampler::SignalBlock no_sampling;
+		pad_read = scePadReadState(s_pad, &buttons) == 0 && buttons.connected;
+		if (!pad_read)
+		{
+			s_pad_read_retries++;
+			buttons = {};
+			pad_read = scePadReadState(s_pad, &buttons) == 0 && buttons.connected;
+		}
+	}
+	if (pad_read)
+	{
+		s_last_good_pad = buttons;
+		s_last_good_pad_time = elapsed;
+	}
+	else if (s_last_good_pad_time >= 0.0 && elapsed - s_last_good_pad_time < 0.25)
+	{
+		s_pad_read_failures++;
+		buttons = s_last_good_pad;
+		pad_read = true;
+	}
+	else
+	{
+		if (s_pad >= 0)
+			s_pad_read_failures++;
 		buttons = {};
+	}
 	const u32 raw = buttons.buttons;
 	const u32 pressed = raw & ~s_previous_host_buttons;
 	s_previous_host_buttons = raw;
