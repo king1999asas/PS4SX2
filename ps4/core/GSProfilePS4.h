@@ -80,6 +80,11 @@ namespace PS4GSProfile
 	inline u64 flush_reasons[16] = {};
 	inline u64 flush_dirty[24] = {};
 	inline u64 flush_draws = 0, flush_no_dirty = 0;
+	// (AI-assisted) PS4CompleteDeferredFlip's non-blocking fence checks, by result (GS thread).
+	inline u64 flip_poll_success = 0, flip_poll_timeout = 0, flip_poll_not_ready = 0, flip_poll_other = 0;
+	inline int flip_poll_last_other = 0;
+	inline GIFCounter gif_counters[GIFCount];
+	inline bool enabled = false; // Set before opening GS; thereafter GS is sole owner.
 	inline void CountFlush(u32 reason, u32 dirty)
 	{
 		if (!enabled)
@@ -92,11 +97,6 @@ namespace PS4GSProfile
 		for (u32 bit = 0; bit < 24; bit++)
 			flush_dirty[bit] += (dirty >> bit) & 1;
 	}
-	// (AI-assisted) PS4CompleteDeferredFlip's non-blocking fence checks, by result (GS thread).
-	inline u64 flip_poll_success = 0, flip_poll_timeout = 0, flip_poll_not_ready = 0, flip_poll_other = 0;
-	inline int flip_poll_last_other = 0;
-	inline GIFCounter gif_counters[GIFCount];
-	inline bool enabled = false; // Set before opening GS; thereafter GS is sole owner.
 	class Scope
 	{
 		Counter* m_counter = nullptr;
