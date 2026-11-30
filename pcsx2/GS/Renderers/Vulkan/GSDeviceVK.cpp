@@ -3842,6 +3842,16 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
 {
 	EndRenderPass();
 #if defined(PCSX2_PS4)
+	// (AI-assisted) A skipped frame (a duplicate, GSConfig.SkipDuplicateFrames) acquires no image, so it needn't
+	// wait for the previous frame's flip: flip it now if its GPU work is done, else the draws' polls (every 8th,
+	// RenderHW), the next command buffer, the MTGS idle poll or the next shown frame do. Bee Movie's city runs
+	// at 20 FPS on a 40 Hz output when slow: every other present is a duplicate, and each one stopped the GS
+	// thread for the whole previous frame's GPU time (~2.3 ms, ~47 ms a second, PKG-87's flip_wait).
+	if (frame_skip && !m_last_submit_failed)
+	{
+		PS4CompleteDeferredFlip(0);
+		return PresentResult::FrameSkipped;
+	}
 	// The previous frame's flip must be out before acquiring: VideoOut picks images by frame count.
 	{
 		PS4_GS_SCOPE(FlipWait); // (AI-assisted) diagnostics: how much of the per-frame GPU wait is this one
