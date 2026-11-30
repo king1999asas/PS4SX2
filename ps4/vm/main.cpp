@@ -553,7 +553,8 @@ namespace SessionSummary
 			fast_cdvd ? "sí" : "no", fast_jit == 2 ? "máximo" : fast_jit == 1 ? "seguro" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
 			fast_math ? "rápida" : "normal", audio ? "sí" : "no", fast_boot ? "saltar" : "mostrar",
 			marker("vm-no-kernel-hle") ? "no" : "sí",
-			marker("vm-gs-frameskip-half") ? "1 de cada 2" : marker("vm-gs-frameskip-auto") ? "auto" : "no",
+			marker("vm-gs-frameskip-max") ? "auto máximo" : marker("vm-gs-frameskip-half") ? "1 de cada 2" :
+			marker("vm-gs-frameskip-auto") ? "auto" : "no",
 			marker("vm-gs-draw-buffering") ? "sí" : "no");
 		std::string text = line;
 		text += "Parches: " + join(patches) + " · Trucos: " + join(cheats) + "\n";
@@ -2377,13 +2378,15 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 #endif
 	{
 		// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp), per game.
-		const int frameskip = access("/data/PS4SX2/vm-gs-frameskip-half", F_OK) == 0 ? PS4GSFrameSkip::Half :
+		const int frameskip = access("/data/PS4SX2/vm-gs-frameskip-max", F_OK) == 0 ? PS4GSFrameSkip::AutoMax :
+		                      access("/data/PS4SX2/vm-gs-frameskip-half", F_OK) == 0 ? PS4GSFrameSkip::Half :
 		                      access("/data/PS4SX2/vm-gs-frameskip-auto", F_OK) == 0 ? PS4GSFrameSkip::Auto :
 		                                                                              PS4GSFrameSkip::Off;
 		PS4GSFrameSkip::Reset();
 		PS4GSFrameSkip::mode.store(frameskip, std::memory_order_relaxed);
 		ProbeLog("GS frame skip: %s (Saltar fotogramas)\n",
-			frameskip == PS4GSFrameSkip::Half ? "1 de cada 2" : frameskip == PS4GSFrameSkip::Auto ? "auto" : "no");
+			frameskip == PS4GSFrameSkip::AutoMax ? "auto máximo" : frameskip == PS4GSFrameSkip::Half ? "1 de cada 2" :
+			frameskip == PS4GSFrameSkip::Auto ? "auto" : "no");
 		// (AI-assisted) "Agrupar dibujos": draws that alternate between a few states are kept in separate
 		// buffers and drawn together instead of one by one (upstream's draw buffering; the game database
 		// still turns it on for the games it lists).

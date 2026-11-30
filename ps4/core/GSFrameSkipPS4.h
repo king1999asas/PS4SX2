@@ -21,6 +21,7 @@ namespace PS4GSFrameSkip
 		Off = 0,
 		Auto = 1, // skip the next frame when the GS thread was busy for (nearly) all of the last drawn one
 		Half = 2, // every other frame
+		AutoMax = 3, // like Auto, and up to two skipped frames in a row while the GS thread stays saturated
 	};
 
 	// The game's choice (launcher setting, per game); read by the EE thread to post display writes.

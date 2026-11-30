@@ -531,10 +531,21 @@ void GSState::SetDrawBuffDirty()
 	m_env_buffers[m_current_buffer_idx].draw_rect = temp_draw_rect;
 }
 
+#if defined(PCSX2_PS4_VM_BOOT)
+extern bool g_ps4_draw_buffering;
+#endif
+
 bool GSState::CanBufferNewDraw()
 {
 	if (!GSConfig.UserHacks_DrawBuffering)
 		return false;
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) PS4 "Agrupar dibujos": blended draws keep their place. Moving them made the spotlights over
+	// Bee Movie's monitors flicker (PKG-98); opaque draws can still be grouped. Games the database lists keep
+	// upstream's rules.
+	if (g_ps4_draw_buffering && (m_env.PRIM.ABE || m_env_buffers[0].m_env.PRIM.ABE))
+		return false;
+#endif
 
 	GSDrawingContext& cur_context = m_env.CTXT[m_env.PRIM.CTXT];
 	GSDrawingContext& base_context = m_env_buffers[0].m_env.CTXT[m_env_buffers[0].m_env.PRIM.CTXT];
@@ -5963,6 +5974,13 @@ __forceinline void GSState::VertexKick(u32 skip)
 
 	if (m < n)
 		return;
+
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) "Saltar fotogramas": a skipped frame's draws are thrown away in FlushPrim, so past the first
+	// primitive of each draw (kept so FlushPrim still sees the draw and where it goes) the rest are dropped here
+	// like culled ones, without the bounds, scissor and index work.
+	skip |= static_cast<u32>(PS4GSFrameSkip::skipping && idx_buff.tail > 0);
+#endif
 
 	// Skip draws when scissor is out of range (i.e. bottom-right is less than top-left), since everything will get clipped.
 	skip |= static_cast<u32>(m_scissor_invalid);

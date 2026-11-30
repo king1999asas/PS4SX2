@@ -422,8 +422,8 @@ namespace PS4GameMenu
 				{"Normal", "Rápida"}, 2},
 			{"Atajos del kernel", "Acelera las esperas del juego (vídeos, cargas) y algunas llamadas al sistema de la PS2. Si un juego se cuelga o va raro, pon No.",
 				{"Sí", "No"}, 2},
-			{"Saltar fotogramas", "Auto: si los gráficos (GS) no dan abasto, no dibuja uno de cada dos fotogramas; el juego va más rápido con menos FPS. Puede dar parpadeos.",
-				{"No", "Auto", "1 de cada 2"}, 3},
+			{"Saltar fotogramas", "Auto: si los gráficos (GS) no dan abasto, no dibuja uno de cada dos fotogramas. Auto máximo: hasta dos de cada tres. Más velocidad, menos fluidez.",
+				{"No", "Auto", "1 de cada 2", "Auto máximo"}, 4},
 			{"Agrupar dibujos", "Junta los dibujos que alternan entre pocos estados y los hace de una vez: alivia los gráficos (GS). Puede dar fallos de imagen.",
 				{"No", "Sí"}, 2},
 			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PS4SX2.",
@@ -499,7 +499,8 @@ namespace PS4GameMenu
 				case 8: return Marker("vm-no-audio") ? 1u : 0u;
 				case 9: return Marker("vm-fast-math") ? 1u : 0u;
 				case 10: return Marker("vm-no-kernel-hle") ? 1u : 0u;
-				case 11: return Marker("vm-gs-frameskip-half") ? 2u : Marker("vm-gs-frameskip-auto") ? 1u : 0u;
+				case 11: return Marker("vm-gs-frameskip-max") ? 3u : Marker("vm-gs-frameskip-half") ? 2u :
+				                Marker("vm-gs-frameskip-auto") ? 1u : 0u;
 				case 12: return Marker("vm-gs-draw-buffering") ? 1u : 0u;
 				case 13: return Marker("vm-no-thread-priority") ? 1u : 0u;
 				default:
@@ -546,6 +547,7 @@ namespace PS4GameMenu
 				case 11:
 					SetMarker("vm-gs-frameskip-auto", value == 1);
 					SetMarker("vm-gs-frameskip-half", value == 2);
+					SetMarker("vm-gs-frameskip-max", value == 3);
 					break;
 				case 12: SetMarker("vm-gs-draw-buffering", value == 1); break;
 				case 13: SetMarker("vm-no-thread-priority", value == 1); break;
@@ -571,7 +573,7 @@ namespace PS4GameMenu
 		constexpr const char* GameMarkers[] = {"vm-ee-cycle-normal", "vm-ee-cycle-underclock", "vm-ee-cycle-minimum",
 			"vm-ee-cycle-skip", "vm-ee-cycle-skip2", "vm-ee-cycle-skip3", "vm-fast-cdvd", "vm-skip-smc", "vm-smc-pages",
 			"vm-gpu-readback-unsync", "vm-gpu-readback-off", "vm-blend-minimum", "vm-no-fast-boot", "vm-no-audio",
-			"vm-fast-math", "vm-no-kernel-hle", "vm-gs-frameskip-auto", "vm-gs-frameskip-half",
+			"vm-fast-math", "vm-no-kernel-hle", "vm-gs-frameskip-auto", "vm-gs-frameskip-half", "vm-gs-frameskip-max",
 			"vm-gs-draw-buffering"};
 		struct CurrentGame
 		{
