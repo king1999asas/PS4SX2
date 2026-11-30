@@ -400,7 +400,7 @@ namespace PS4GameMenu
 			unsigned count; // selectable values; a 4th value is display-only
 		};
 		constexpr LauncherSetting LauncherSettings[SettingCount] = {
-			{"Perfil de rendimiento", "Cambia varios ajustes a la vez. Máximo baja la carga de CPU y no toca la imagen.",
+			{"Perfil de rendimiento", "Compatible: sin JIT rápido ni atajos. Recomendado: CPU 75%, JIT Seguro y atajos del kernel. Máximo: CPU 60% y salta ciclos.",
 				{"Compatible", "Recomendado", "Máximo rendimiento", "Personalizado"}, 3},
 			{"Carga de CPU (EE)", "Bájala solo si la Velocidad (%) baja del 100. Si va al 100% y bajan los FPS, súbela.",
 				{"Normal (100%)", "Reducida (75%)", "Muy reducida (60%)", "Mínima (50%)"}, 4},
@@ -429,15 +429,20 @@ namespace PS4GameMenu
 		};
 		bool IsGlobalSetting(size_t id) { return id >= FirstGlobalSetting; }
 		// Settings changed by the performance profile, and their values for each
-		// profile (Compatible, Recommended, Maximum). Maximum only lowers the EE load:
-		// the image options (GPU readbacks, blending, fast math) can break rendering
-		// and barely help here (the GPU is mostly idle), so no profile changes them.
-		constexpr size_t ProfileSettingCount = 7;
-		constexpr size_t ProfileSettings[ProfileSettingCount] = {1, 2, 3, 4, 5, 6, 9};
+		// profile (Compatible, Recommended, Maximum). The image options (GPU readbacks,
+		// blending, fast math) can break rendering and barely help here (the GPU is
+		// mostly idle), so no profile changes them; nor fast disc loading (hangs).
+		// PKG-88: the EE load as before (100% / 75% / 60% and cycle skip level 1: the
+		// lower, the more speed when the EE is the brake and the fewer FPS when it is
+		// not), plus "JIT rápido: Seguro" (PKG-84, tested on the console) and the
+		// kernel shortcuts (PKG-86) in Recommended and Maximum; Compatible has both
+		// off (upstream behaviour).
+		constexpr size_t ProfileSettingCount = 8;
+		constexpr size_t ProfileSettings[ProfileSettingCount] = {1, 2, 3, 4, 5, 6, 9, 10};
 		constexpr unsigned ProfileValues[3][ProfileSettingCount] = {
-			{0, 0, 0, 0, 0, 0, 0},
-			{1, 0, 0, 0, 0, 0, 0},
-			{2, 1, 0, 0, 0, 0, 0},
+			{0, 0, 0, 0, 0, 0, 0, 1},
+			{1, 0, 0, 1, 0, 0, 0, 0},
+			{2, 1, 0, 1, 0, 0, 0, 0},
 		};
 		bool Marker(const char* name)
 		{

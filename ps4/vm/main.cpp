@@ -517,15 +517,16 @@ namespace SessionSummary
 		const unsigned readback = download_mode == static_cast<int>(GSHardwareDownloadMode::Disabled) ? 2u :
 		                          download_mode == static_cast<int>(GSHardwareDownloadMode::Unsynchronized) ? 1u : 0u;
 		// Same rule as the launcher's "Perfil de rendimiento".
-		const unsigned values[7] = {marker("vm-ee-cycle-normal") ? 0u : marker("vm-ee-cycle-minimum") ? 3u :
+		const unsigned values[8] = {marker("vm-ee-cycle-normal") ? 0u : marker("vm-ee-cycle-minimum") ? 3u :
 		                            marker("vm-ee-cycle-underclock") ? 2u : 1u,
 			static_cast<unsigned>(ee_skip), fast_cdvd ? 1u : 0u, fast_jit, readback, min_blend ? 1u : 0u,
-			fast_math ? 1u : 0u};
-		static constexpr unsigned profiles[3][7] = {{0, 0, 0, 0, 0, 0, 0}, {1, 0, 0, 0, 0, 0, 0}, {2, 1, 0, 0, 0, 0, 0}};
+			fast_math ? 1u : 0u, marker("vm-no-kernel-hle") ? 1u : 0u};
+		static constexpr unsigned profiles[3][8] = {
+			{0, 0, 0, 0, 0, 0, 0, 1}, {1, 0, 0, 1, 0, 0, 0, 0}, {2, 1, 0, 1, 0, 0, 0, 0}};
 		static constexpr const char* profile_names[4] = {"Compatible", "Recomendado", "Máximo rendimiento", "Personalizado"};
 		unsigned profile = 3;
 		for (unsigned p = 0; p < 3 && profile == 3; ++p)
-			profile = std::equal(values, values + 7, profiles[p]) ? p : 3;
+			profile = std::equal(values, values + 8, profiles[p]) ? p : 3;
 		const char* ee = ee_rate == 0 ? "100%" : ee_rate == -1 ? "75%" : ee_rate == -2 ? "60%" : ee_rate == -3 ? "50%" : "?";
 		static constexpr const char* readback_names[3] = {"precisas", "sin sincronizar", "desactivadas"};
 		const auto join = [](const std::vector<std::string>& list) {
