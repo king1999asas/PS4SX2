@@ -1164,7 +1164,13 @@ void Pcsx2Config::GSOptions::MaskUserHacks()
 	UserHacks_TextureInsideRt = GSTextureInRtMode::Disabled;
 	UserHacks_Limit24BitDepth = GSLimit24BitDepth::Disabled;
 	UserHacks_EstimateTextureRegion = false;
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) PS4: "Agrupar dibujos" (per game, ps4/vm/main.cpp) turns this one on without the manual hacks.
+	extern bool g_ps4_draw_buffering;
+	UserHacks_DrawBuffering = g_ps4_draw_buffering;
+#else
 	UserHacks_DrawBuffering = false;
+#endif
 	UserHacks_RewriteLargeST = false;
 	UserHacks_TCOffsetX = 0;
 	UserHacks_TCOffsetY = 0;

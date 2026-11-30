@@ -1384,7 +1384,14 @@ __inline void GSState::CheckFlushes()
 			{
 				FlushBuffers(false, false);
 				ResetDrawBufferIdx();
+#if defined(PCSX2_PS4_VM_BOOT)
+				PS4GSProfile::drawbuf_flushed++;
+#endif
 			}
+#if defined(PCSX2_PS4_VM_BOOT)
+			else
+				PS4GSProfile::drawbuf_kept++;
+#endif
 		}
 	}
 }

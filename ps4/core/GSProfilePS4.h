@@ -83,6 +83,12 @@ namespace PS4GSProfile
 	// (AI-assisted) PS4CompleteDeferredFlip's non-blocking fence checks, by result (GS thread).
 	inline u64 flip_poll_success = 0, flip_poll_timeout = 0, flip_poll_not_ready = 0, flip_poll_other = 0;
 	inline int flip_poll_last_other = 0;
+	// (AI-assisted) Vulkan state each draw changes (GSDeviceVK::ApplyTFXState), to see what the per-draw driver
+	// time goes to: a pipeline bind re-emits the most state in RADV. GS thread.
+	inline u64 vk_state_applies = 0, vk_pipeline_binds = 0, vk_texture_updates = 0, vk_ubo_binds = 0, vk_scissor_sets = 0;
+	// (AI-assisted) "Agrupar dibujos" (upstream's draw buffering): draws kept apart in another buffer instead of
+	// cutting, and the cuts it couldn't avoid (GSState::CheckFlushes). Counted whenever the option is on.
+	inline u64 drawbuf_kept = 0, drawbuf_flushed = 0;
 	inline GIFCounter gif_counters[GIFCount];
 	inline bool enabled = false; // Set before opening GS; thereafter GS is sole owner.
 	inline void CountFlush(u32 reason, u32 dirty)

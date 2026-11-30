@@ -160,6 +160,8 @@ static OrbisPadData s_last_good_pad{};
 static double s_last_good_pad_time = -1.0;
 static unsigned s_pad_read_failures = 0, s_pad_read_retries = 0;
 static unsigned s_previous_trigger_bits = 0;
+// (AI-assisted) "Agrupar dibujos" (per game): upstream's draw buffering hack (Pcsx2Config.cpp MaskUserHacks).
+bool g_ps4_draw_buffering = false;
 static u32 s_blocked_pad_buttons = 0;
 static bool s_menu_chord_latched = false;
 static bool s_game_menu_open = false;
@@ -545,12 +547,14 @@ namespace SessionSummary
 		char line[512];
 		std::snprintf(line, sizeof(line),
 			"Ajustes: perfil %s · CPU EE %s · saltar ciclos %s · carga rápida %s · JIT rápido %s · lecturas GPU %s · "
-			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s · atajos del kernel %s · saltar fotogramas %s\n",
+			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s · atajos del kernel %s · saltar fotogramas %s · "
+			"agrupar dibujos %s\n",
 			profile_names[profile], ee, ee_skip == 0 ? "no" : ee_skip == 1 ? "nivel 1" : ee_skip == 2 ? "nivel 2" : "nivel 3",
 			fast_cdvd ? "sí" : "no", fast_jit == 2 ? "máximo" : fast_jit == 1 ? "seguro" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
 			fast_math ? "rápida" : "normal", audio ? "sí" : "no", fast_boot ? "saltar" : "mostrar",
 			marker("vm-no-kernel-hle") ? "no" : "sí",
-			marker("vm-gs-frameskip-half") ? "1 de cada 2" : marker("vm-gs-frameskip-auto") ? "auto" : "no");
+			marker("vm-gs-frameskip-half") ? "1 de cada 2" : marker("vm-gs-frameskip-auto") ? "auto" : "no",
+			marker("vm-gs-draw-buffering") ? "sí" : "no");
 		std::string text = line;
 		text += "Parches: " + join(patches) + " · Trucos: " + join(cheats) + "\n";
 		const bool diagnostics = marker("vm-ee-hotspots") || marker("vm-profile-perf") ||
@@ -1683,6 +1687,12 @@ void VMHostPoll()
 		PS4EEHotspots::LogInterval(interval);
 		PS4CPUSampler::LogInterval(interval);
 		PS4GSFrameSkip::LogInterval(interval);
+		if (EmuConfig.GS.UserHacks_DrawBuffering)
+		{
+			const u64 kept = PS4GSProfile::drawbuf_kept, flushed = PS4GSProfile::drawbuf_flushed;
+			PS4GSProfile::drawbuf_kept = PS4GSProfile::drawbuf_flushed = 0;
+			ProbeLog("GS draw buffering: kept_apart_per_second=%.0f cuts_per_second=%.0f\n", kept / interval, flushed / interval);
+		}
 		if (s_pad_read_failures || s_pad_read_retries)
 		{
 			ProbeLog("Controller reads: failed=%u retried=%u in %.1f s (a failed read keeps the last state for 0.25 s)\n",
@@ -2374,6 +2384,12 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 		PS4GSFrameSkip::mode.store(frameskip, std::memory_order_relaxed);
 		ProbeLog("GS frame skip: %s (Saltar fotogramas)\n",
 			frameskip == PS4GSFrameSkip::Half ? "1 de cada 2" : frameskip == PS4GSFrameSkip::Auto ? "auto" : "no");
+		// (AI-assisted) "Agrupar dibujos": draws that alternate between a few states are kept in separate
+		// buffers and drawn together instead of one by one (upstream's draw buffering; the game database
+		// still turns it on for the games it lists).
+		g_ps4_draw_buffering = access("/data/PS4SX2/vm-gs-draw-buffering", F_OK) == 0;
+		PS4GSProfile::drawbuf_kept = PS4GSProfile::drawbuf_flushed = 0;
+		ProbeLog("GS draw buffering: %s (Agrupar dibujos)\n", g_ps4_draw_buffering ? "on" : "off (game database may still enable it)");
 	}
 	VMManager::ApplySettings();
 	ProbeLog("Launcher settings applied: EE rate=%d skip=%d fastCDVD=%d fastBoot=%d audio=%d readback=%d minBlend=%d fastMath=%d\n",

@@ -75,6 +75,12 @@ void PS4GSProfile::LogInterval(double seconds)
 	for (auto& v : flush_dirty)
 		v = 0;
 	flush_draws = flush_no_dirty = 0;
+	if (vk_state_applies)
+		ProbeLog("GS Vulkan state: interval=%.3f applies=%llu pipeline_binds=%llu texture_updates=%llu ubo_binds=%llu scissor_sets=%llu\n",
+			seconds, static_cast<unsigned long long>(vk_state_applies), static_cast<unsigned long long>(vk_pipeline_binds),
+			static_cast<unsigned long long>(vk_texture_updates), static_cast<unsigned long long>(vk_ubo_binds),
+			static_cast<unsigned long long>(vk_scissor_sets));
+	vk_state_applies = vk_pipeline_binds = vk_texture_updates = vk_ubo_binds = vk_scissor_sets = 0;
 	constexpr const char* gif_names[] = {"packed_unknown", "packed_ad_only", "packed_stq_rgbaxyzf2",
 		"packed_stq_rgbaxyz2", "reglist", "image", "image2", "other"};
 	static_assert(std::size(gif_names) == GIFCount);

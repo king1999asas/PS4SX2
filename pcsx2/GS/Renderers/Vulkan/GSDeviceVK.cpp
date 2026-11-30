@@ -7719,6 +7719,16 @@ bool GSDeviceVK::ApplyTFXState(bool already_execed)
 	const VkCommandBuffer cmdbuf = GetCurrentCommandBuffer();
 	u32 flags = m_dirty_flags;
 	m_dirty_flags &= ~(DIRTY_TFX_STATE | DIRTY_CONSTANT_BUFFER_STATE | DIRTY_FLAG_TFX_UBO);
+#if defined(PCSX2_PS4_VM_BOOT)
+	if (PS4GSProfile::enabled)
+	{
+		PS4GSProfile::vk_state_applies++;
+		PS4GSProfile::vk_pipeline_binds += (flags & DIRTY_FLAG_PIPELINE) ? 1 : 0;
+		PS4GSProfile::vk_texture_updates += (flags & DIRTY_FLAG_TFX_TEXTURES) ? 1 : 0;
+		PS4GSProfile::vk_ubo_binds += (flags & (DIRTY_FLAG_TFX_UBO | DIRTY_CONSTANT_BUFFER_STATE)) ? 1 : 0;
+		PS4GSProfile::vk_scissor_sets += (flags & DIRTY_FLAG_SCISSOR) ? 1 : 0;
+	}
+#endif
 
 	// do cbuffer first, because it's the most likely to cause an exec
 	if (flags & DIRTY_FLAG_VS_CONSTANT_BUFFER)
