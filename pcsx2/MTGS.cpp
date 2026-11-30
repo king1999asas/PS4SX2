@@ -45,6 +45,11 @@ extern void PS4GSPollDeferredFlip();
 	} while (0)
 #endif
 
+#if defined(PCSX2_PS4_VM_BOOT) && !defined(PCSX2_GS_MTGS_PROBE)
+// (AI-assisted) Set by the VU thread while it waits for PATH1 room (Gif_MTGS_WaitReadMTVU, below).
+std::atomic<bool> g_ps4_vu_path1_waiting{false};
+#endif
+
 namespace MTGS
 {
 	struct BufferedData
@@ -699,8 +704,14 @@ void MTGS::MainLoop()
 					if (gsPack.size)
 						GSgifTransfer((u8*)&path.buffer[gsPack.offset], gsPack.size / 16);
 					orbis_path1_read += gsPack.size + gsPack.readAmount;
+#if defined(PCSX2_PS4_VM_BOOT)
+					// (AI-assisted) The VU thread waits for PATH1 room (Gif_MTGS_WaitReadMTVU): give the room back now.
+					if (orbis_path1_read >= (64u << 10) || g_ps4_vu_path1_waiting.load(std::memory_order_relaxed))
+						orbis_flush_path1_read();
+#else
 					if (orbis_path1_read >= (64u << 10))
 						orbis_flush_path1_read();
+#endif
 					path.PopGSPacketMTVU(); // Should be done last, for proper Gif_MTGS_Wait()
 					break;
 				}
@@ -1498,6 +1509,43 @@ void Gif_AddBlankGSPacket(u32 size, GIF_PATH path)
 	gifUnit.gifPath[path].readAmount.fetch_add(size);
 	MTGS::SendSimpleGSPacket(MTGS::Command::GSPacket, ~0u, size, path);
 }
+
+#if defined(PCSX2_PS4_VM_BOOT) && !defined(PCSX2_GS_MTGS_PROBE)
+// (AI-assisted) PS4: the VU thread's wait for PATH1 room (Gif_Path::mtgsReadWait from an XGKICK's copy), until
+// the GS thread has read PATH1 down to `target` bytes, as Gif_MTGS_WaitRead does for the EE thread. The weak
+// WaitGS it used locks s_mtx_RingBufferBusy2, which the GS thread holds while it works and lets go only when it
+// waits (for work, or for a VU1 program's packet): a VU thread short of room stayed blocked however much the
+// GS thread had already read, until the GS thread ran dry -- and then it often waited for the very program the
+// VU thread was held in. Bee Movie's city with "Precisión matemática: Rápida" (PKG-89): the VU thread waited
+// ~145 ms a second for PATH1 room, and the GS thread ~127 ms for VU1 programs. While this waits, the GS thread
+// gives the bytes it read back after every PATH1 packet (g_ps4_vu_path1_waiting) instead of every 64 KB, and it
+// gives them back before any wait of its own as before, so the room comes back as soon as it is read and the
+// wait can't outlast the GS thread's work. Returns false (the caller waits the old way) if the GS thread is
+// closed. Needs proper testing.
+bool Gif_MTGS_WaitReadMTVU(std::atomic<int>& readAmount, s32 extra, s32 target)
+{
+	if (!MTGS::IsOpen())
+		return false;
+	PS4_WORKER_SCOPE(VUPath1Wait);
+	g_ps4_vu_path1_waiting.store(true, std::memory_order_seq_cst);
+	MTGS::SetEvent();
+	bool reached = true;
+	for (u32 spin = 0; readAmount.load(std::memory_order_acquire) + extra > target; spin++)
+	{
+		if (!MTGS::IsOpen())
+		{
+			reached = false;
+			break;
+		}
+		if (spin < 4096)
+			_mm_pause();
+		else
+			std::this_thread::yield();
+	}
+	g_ps4_vu_path1_waiting.store(false, std::memory_order_relaxed);
+	return reached;
+}
+#endif
 
 void Gif_MTGS_Wait(bool isMTVU)
 {

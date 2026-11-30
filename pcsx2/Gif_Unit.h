@@ -17,6 +17,9 @@
 
 struct GS_Packet;
 extern void Gif_MTGS_Wait(bool isMTVU);
+#if defined(PCSX2_PS4_VM_BOOT) && !defined(PCSX2_GS_MTGS_PROBE)
+extern bool Gif_MTGS_WaitReadMTVU(std::atomic<int>& readAmount, s32 extra, s32 target); // MTGS.cpp
+#endif
 // vk-285-124 (PS5 port): waits until a path's readAmount + extra is at most target (MTGS.cpp); false: wait the old way.
 extern bool Gif_MTGS_WaitRead(std::atomic<int>& readAmount, s32 extra, s32 target);
 extern void Gif_FinishIRQ();
@@ -295,6 +298,10 @@ struct Gif_Path
 	{
 		if (!isMTVU() && Gif_MTGS_WaitRead(readAmount, gsPack.readAmount, target))
 			return;
+#if defined(PCSX2_PS4_VM_BOOT) && !defined(PCSX2_GS_MTGS_PROBE)
+		if (isMTVU() && Gif_MTGS_WaitReadMTVU(readAmount, gsPack.readAmount, target))
+			return;
+#endif
 		if (IsDevBuild)
 		{
 			DevCon.WriteLn(Color_Red, "Gif Path[%d] - MTGS Wait! [r=0x%x]", idx + 1, getReadAmount());
