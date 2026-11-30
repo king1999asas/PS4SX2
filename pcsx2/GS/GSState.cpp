@@ -1582,6 +1582,91 @@ void GSState::GIFPackedRegHandlerNOP(const GIFPackedReg* RESTRICT r, u32 size)
 {
 }
 
+#if defined(PCSX2_PS4_VM_BOOT)
+void GSState::PS4SkipPackedXYZF2(const GIFPackedReg* RESTRICT r)
+{
+	GSVector4i xy = GSVector4i::loadnt(r);
+	GSVector4i zf = xy.zwzw();
+	xy = xy.upl16(xy.srl<4>()).upl32(GSVector4i::load((int)m_v.UV));
+	zf = zf.srl32<4>() & GSVector4i::x00ffffff().upl32(GSVector4i::x000000ff());
+	m_v.m[1] = xy.upl32(zf);
+	PS4GSFrameSkip::NoteSkippedWork();
+}
+
+void GSState::PS4SkipPackedXYZ2(const GIFPackedReg* RESTRICT r)
+{
+	const GSVector4i xy = GSVector4i::loadnt(r);
+	const GSVector4i z = xy.zzzz();
+	const GSVector4i xyz = xy.upl16(xy.srl<4>()).upl32(z);
+	m_v.m[1] = xyz.upl64(GSVector4i::loadl(&m_v.UV));
+	PS4GSFrameSkip::NoteSkippedWork();
+}
+
+void GSState::PS4SkipRegXYZF2(const GIFReg* RESTRICT r)
+{
+	const GSVector4i xyzf = GSVector4i::loadl(&r->XYZF);
+	const GSVector4i xyz = xyzf & (GSVector4i::xffffffff().upl32(GSVector4i::x00ffffff()));
+	const GSVector4i uvf = GSVector4i::load((int)m_v.UV).upl32(xyzf.srl32<24>().srl<4>());
+	m_v.m[1] = xyz.upl64(uvf);
+	PS4GSFrameSkip::NoteSkippedWork();
+}
+
+void GSState::PS4SkipRegXYZ2(const GIFReg* RESTRICT r)
+{
+	m_v.m[1] = GSVector4i::load(&r->XYZ, &m_v.UV);
+	PS4GSFrameSkip::NoteSkippedWork();
+}
+
+void GSState::PS4SkipSTQRGBAXYZF2(const GIFPackedReg* RESTRICT r, u32 size)
+{
+	// Only the last vertex of the run matters for the registers.
+	r += size - 3;
+	const GSVector4i st = GSVector4i::loadl(&r[0].U64[0]);
+	GSVector4i q = GSVector4i::loadl(&r[0].U64[1]);
+	const GSVector4i rgba = (GSVector4i::load<false>(&r[1]) & GSVector4i::x000000ff()).ps32().pu16();
+	q = q.blend8(GSVector4i::cast(GSVector4(FLT_MIN)), q == GSVector4i::zero());
+	m_v.m[0] = st.upl64(rgba.upl32(q));
+	GSVector4i xy = GSVector4i::loadl(&r[2].U64[0]);
+	GSVector4i zf = GSVector4i::loadl(&r[2].U64[1]);
+	xy = xy.upl16(xy.srl<4>()).upl32(GSVector4i::load((int)m_v.UV));
+	zf = zf.srl32<4>() & GSVector4i::x00ffffff().upl32(GSVector4i::x000000ff());
+	m_v.m[1] = xy.upl32(zf);
+	m_q = r[0].STQ.Q;
+	PS4GSFrameSkip::NoteSkippedWork();
+}
+
+void GSState::PS4SkipSTQRGBAXYZ2(const GIFPackedReg* RESTRICT r, u32 size)
+{
+	r += size - 3;
+	const GSVector4i st = GSVector4i::loadl(&r[0].U64[0]);
+	GSVector4i q = GSVector4i::loadl(&r[0].U64[1]);
+	const GSVector4i rgba = (GSVector4i::load<false>(&r[1]) & GSVector4i::x000000ff()).ps32().pu16();
+	q = q.blend8(GSVector4i::cast(GSVector4(FLT_MIN)), q == GSVector4i::zero());
+	m_v.m[0] = st.upl64(rgba.upl32(q));
+	const GSVector4i xy = GSVector4i::loadl(&r[2].U64[0]);
+	const GSVector4i z = GSVector4i::loadl(&r[2].U64[1]);
+	const GSVector4i xyz = xy.upl16(xy.srl<4>()).upl32(z);
+	m_v.m[1] = xyz.upl64(GSVector4i::loadl(&m_v.UV));
+	m_q = r[0].STQ.Q;
+	PS4GSFrameSkip::NoteSkippedWork();
+}
+
+void GSState::PS4OnFrameSkipChanged(bool lite_skip)
+{
+	if (!lite_skip)
+	{
+		// Back to drawing: nothing a skipped frame left in the vertex queue may join the next draw.
+		GSVertexBuff& vtx_buff = *m_vertex;
+		if (m_index->tail == 0)
+		{
+			vtx_buff.head = vtx_buff.tail = vtx_buff.next = 0;
+			vtx_buff.xy_tail = 0;
+		}
+	}
+	UpdateVertexKick();
+}
+#endif
+
 void GSState::GIFRegHandlerNull(const GIFReg* RESTRICT r)
 {
 }
@@ -3901,6 +3986,23 @@ void GSState::UpdateVertexKick()
 
 	m_fpGIFPackedRegHandlersC[GIF_REG_STQRGBAXYZF2] = m_fpGIFPackedRegHandlerSTQRGBAXYZF2[prim];
 	m_fpGIFPackedRegHandlersC[GIF_REG_STQRGBAXYZ2] = m_fpGIFPackedRegHandlerSTQRGBAXYZ2[prim];
+
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) "Saltar fotogramas": a skipped frame (one whose end a display write marks) takes no vertices.
+	if (PS4GSFrameSkip::skipping && PS4GSFrameSkip::lite_skip)
+	{
+		m_fpGIFPackedRegHandlers[GIF_REG_XYZF2] = &GSState::PS4SkipPackedXYZF2;
+		m_fpGIFPackedRegHandlers[GIF_REG_XYZF3] = &GSState::PS4SkipPackedXYZF2;
+		m_fpGIFPackedRegHandlers[GIF_REG_XYZ2] = &GSState::PS4SkipPackedXYZ2;
+		m_fpGIFPackedRegHandlers[GIF_REG_XYZ3] = &GSState::PS4SkipPackedXYZ2;
+		m_fpGIFRegHandlers[GIF_A_D_REG_XYZF2] = &GSState::PS4SkipRegXYZF2;
+		m_fpGIFRegHandlers[GIF_A_D_REG_XYZF3] = &GSState::PS4SkipRegXYZF2;
+		m_fpGIFRegHandlers[GIF_A_D_REG_XYZ2] = &GSState::PS4SkipRegXYZ2;
+		m_fpGIFRegHandlers[GIF_A_D_REG_XYZ3] = &GSState::PS4SkipRegXYZ2;
+		m_fpGIFPackedRegHandlersC[GIF_REG_STQRGBAXYZF2] = &GSState::PS4SkipSTQRGBAXYZF2;
+		m_fpGIFPackedRegHandlersC[GIF_REG_STQRGBAXYZ2] = &GSState::PS4SkipSTQRGBAXYZ2;
+	}
+#endif
 }
 
 static void GrowBuffer(void** pbuff, size_t old_size, size_t new_size, bool vertices)

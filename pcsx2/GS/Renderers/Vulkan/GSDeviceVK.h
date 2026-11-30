@@ -488,7 +488,8 @@ private:
 	// (AI-assisted) PS4 dynamic blend state (VK_EXT_extended_dynamic_state3): TFX pipelines leave blending and the
 	// colour write mask to the draw, so draws that differ only in blending share one pipeline. In Bee Movie's heavy
 	// spot 96% of ~30k draws a second bound another pipeline (PKG-98), each one re-emitting the shaders' state.
-	bool m_ps4_dyn_blend = false; // in use (extension, features, entry points; /data/PS4SX2/vm-no-dyn-blend off)
+	bool m_ps4_dyn_blend_supported = false; // extension, features and entry points there
+	bool m_ps4_dyn_blend = false; // in use for this draw ("Mezcla dinámica")
 	bool m_current_pipeline_dyn = false; // the pipeline to bind takes its blend from the draw
 	u64 m_ps4_dyn_blend_want = 0; // the draw's blend, packed
 	u64 m_ps4_dyn_blend_set = ~0ull; // the blend last set on the command buffer (~0: none since a pipeline bind)

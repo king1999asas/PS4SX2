@@ -90,6 +90,38 @@ namespace PS4GSProfile
 	// (AI-assisted) "Agrupar dibujos" (upstream's draw buffering): draws kept apart in another buffer instead of
 	// cutting, and the cuts it couldn't avoid (GSState::CheckFlushes). Counted whenever the option is on.
 	inline u64 drawbuf_kept = 0, drawbuf_flushed = 0;
+	// (AI-assisted) What differed from the previous draw when the Vulkan pipeline changed (GSDeviceVK::
+	// BindDrawPipeline), and the pixel shader selector bits that changed most. GS thread, full diagnostics.
+	inline u64 pipe_changes = 0, pipe_vs = 0, pipe_ps = 0, pipe_dss = 0, pipe_bs = 0, pipe_cms = 0, pipe_other = 0;
+	struct PSXor
+	{
+		u64 lo, hi, count;
+	};
+	inline PSXor pipe_ps_xor[8] = {};
+	inline void CountPipelineChange(bool vs, u64 ps_lo, u64 ps_hi, bool dss, bool bs, bool cms, bool other)
+	{
+		pipe_changes++;
+		pipe_vs += vs;
+		pipe_ps += (ps_lo | ps_hi) != 0;
+		pipe_dss += dss;
+		pipe_bs += bs;
+		pipe_cms += cms;
+		pipe_other += other;
+		if (!(ps_lo | ps_hi))
+			return;
+		PSXor* least = &pipe_ps_xor[0];
+		for (PSXor& e : pipe_ps_xor)
+		{
+			if (e.count && e.lo == ps_lo && e.hi == ps_hi)
+			{
+				e.count++;
+				return;
+			}
+			if (e.count < least->count)
+				least = &e;
+		}
+		*least = {ps_lo, ps_hi, 1};
+	}
 	inline GIFCounter gif_counters[GIFCount];
 	inline bool enabled = false; // Set before opening GS; thereafter GS is sole owner.
 	inline void CountFlush(u32 reason, u32 dirty)

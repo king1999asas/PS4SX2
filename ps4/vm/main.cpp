@@ -162,6 +162,7 @@ static unsigned s_pad_read_failures = 0, s_pad_read_retries = 0;
 static unsigned s_previous_trigger_bits = 0;
 // (AI-assisted) "Agrupar dibujos" (per game): upstream's draw buffering hack (Pcsx2Config.cpp MaskUserHacks).
 bool g_ps4_draw_buffering = false;
+extern std::atomic<bool> g_ps4_dyn_blend; // GSDeviceVK.cpp: "Mezcla dinámica"
 static u32 s_blocked_pad_buttons = 0;
 static bool s_menu_chord_latched = false;
 static bool s_game_menu_open = false;
@@ -555,7 +556,7 @@ namespace SessionSummary
 			marker("vm-no-kernel-hle") ? "no" : "sí",
 			marker("vm-gs-frameskip-max") ? "auto máximo" : marker("vm-gs-frameskip-half") ? "1 de cada 2" :
 			marker("vm-gs-frameskip-auto") ? "auto" : "no",
-			marker("vm-gs-draw-buffering") ? "sí" : "no", marker("vm-no-dyn-blend") ? "no" : "sí");
+			marker("vm-gs-draw-buffering") ? "sí" : "no", marker("vm-dyn-blend") ? "sí" : "no");
 		std::string text = line;
 		text += "Parches: " + join(patches) + " · Trucos: " + join(cheats) + "\n";
 		const bool diagnostics = marker("vm-ee-hotspots") || marker("vm-profile-perf") ||
@@ -2402,6 +2403,14 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 		// buffers and drawn together instead of one by one (upstream's draw buffering; the game database
 		// still turns it on for the games it lists).
 		g_ps4_draw_buffering = access("/data/PS4SX2/vm-gs-draw-buffering", F_OK) == 0;
+		// (AI-assisted) "Mezcla dinámica" (GSDeviceVK::BindDrawPipeline), per game; the device is made before the
+		// game's settings load, so the choice is read per draw. Off by default: in Bee Movie (PKG-101) the
+		// pipeline still changed on 96% of draws with it on.
+		{
+			const bool dyn_blend = access("/data/PS4SX2/vm-dyn-blend", F_OK) == 0;
+			g_ps4_dyn_blend.store(dyn_blend, std::memory_order_relaxed);
+			ProbeLog("GS dynamic blend: %s (Mezcla dinámica)\n", dyn_blend ? "on" : "off");
+		}
 		PS4GSProfile::drawbuf_kept = PS4GSProfile::drawbuf_flushed = 0;
 		ProbeLog("GS draw buffering: %s (Agrupar dibujos)\n", g_ps4_draw_buffering ? "on" : "off (game database may still enable it)");
 	}

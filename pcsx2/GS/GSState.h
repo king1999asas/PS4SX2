@@ -59,6 +59,16 @@ private:
 	template<u32 prim, bool auto_flush> void GIFPackedRegHandlerSTQRGBAXYZF2(const GIFPackedReg* RESTRICT r, u32 size);
 	template<u32 prim, bool auto_flush> void GIFPackedRegHandlerSTQRGBAXYZ2(const GIFPackedReg* RESTRICT r, u32 size);
 	void GIFPackedRegHandlerNOP(const GIFPackedReg* RESTRICT r, u32 size);
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) "Saltar fotogramas": vertex handlers for a skipped frame. They keep the vertex registers as the
+	// GS would (the last vertex written), but queue nothing: no vertex kick, no draw, no flush checks.
+	void PS4SkipPackedXYZF2(const GIFPackedReg* RESTRICT r);
+	void PS4SkipPackedXYZ2(const GIFPackedReg* RESTRICT r);
+	void PS4SkipRegXYZF2(const GIFReg* RESTRICT r);
+	void PS4SkipRegXYZ2(const GIFReg* RESTRICT r);
+	void PS4SkipSTQRGBAXYZF2(const GIFPackedReg* RESTRICT r, u32 size);
+	void PS4SkipSTQRGBAXYZ2(const GIFPackedReg* RESTRICT r, u32 size);
+#endif
 
 	template<int i> void ApplyTEX0(GIFRegTEX0& TEX0);
 	void ApplyPRIM(u32 prim);
@@ -495,6 +505,11 @@ public:
 	bool CanBufferNewDraw();
 	void Flush(GSFlushReason reason);
 	void FlushDraw(GSFlushReason reason);
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) "Saltar fotogramas" switched skipping on or off for the next frame (GS thread, between packets):
+	// the vertex handlers follow, and leaving a skipped frame drops the vertices it left queued.
+	void PS4OnFrameSkipChanged(bool lite_skip);
+#endif
 	u32 CalcMask(int exp, int max_exp);
 	void FlushPrim();
 	bool TestDrawChanged();

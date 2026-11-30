@@ -549,9 +549,9 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
 	m_optional_extensions.vk_ext_fragment_shader_interlock = SupportsExtension(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME, false);
 
 #if defined(PCSX2_PS4)
-	// (AI-assisted) Dynamic blend state (GSDeviceVK.h, m_ps4_dyn_blend). Off with /data/PS4SX2/vm-no-dyn-blend
-	// (launcher: "Mezcla dinámica: No").
-	m_optional_extensions.vk_ext_extended_dynamic_state3 = access("/data/PS4SX2/vm-no-dyn-blend", F_OK) != 0 &&
+	// (AI-assisted) Dynamic blend state (GSDeviceVK.h, m_ps4_dyn_blend), enabled when the driver has it; each game
+	// chooses whether to use it ("Mezcla dinámica"), after the device exists.
+	m_optional_extensions.vk_ext_extended_dynamic_state3 =
 		SupportsExtension(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, false);
 #endif
 
@@ -823,10 +823,10 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
 	if (!Vulkan::LoadVulkanDeviceFunctions(m_device))
 		return false;
 #if defined(PCSX2_PS4)
-	m_ps4_dyn_blend = m_optional_extensions.vk_ext_extended_dynamic_state3 && vkCmdSetColorBlendEnableEXT &&
+	m_ps4_dyn_blend_supported = m_optional_extensions.vk_ext_extended_dynamic_state3 && vkCmdSetColorBlendEnableEXT &&
 		vkCmdSetColorBlendEquationEXT && vkCmdSetColorWriteMaskEXT;
 	Console.WriteLn("VK: dynamic blend state (VK_EXT_extended_dynamic_state3): %s",
-		m_ps4_dyn_blend ? "on" : "off");
+		m_ps4_dyn_blend_supported ? "available (per game: Mezcla dinámica)" : "not available");
 #endif
 
 	// Grab the graphics and present queues.
@@ -7065,8 +7065,8 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 	GSHWDrawConfig::PSSelector pps{p.ps};
 #if defined(PCSX2_PS4)
 	// (AI-assisted) With dynamic blend state the draw sets blending and the write mask (PS4ApplyDynamicBlend); the
-	// selector here has them cleared (GetTFXPipeline), so the shader mustn't depend on them.
-	const bool dyn_blend = m_ps4_dyn_blend && !IsDATEModePrimIDInit(p.ps.date);
+	// selector here has them cleared and the mark bit set (GetTFXPipeline), so the shader mustn't depend on them.
+	const bool dyn_blend = (p.cms.key & 0x10) != 0;
 #else
 	constexpr bool dyn_blend = false;
 #endif
@@ -7196,12 +7196,13 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
 {
 #if defined(PCSX2_PS4)
-	// (AI-assisted) Dynamic blend state: one pipeline for every blend mode and write mask.
-	if (m_ps4_dyn_blend && (p.bs.key != 0 || p.cms.key != 0xF) && !IsDATEModePrimIDInit(p.ps.date))
+	// (AI-assisted) Dynamic blend state: one pipeline for every blend mode and write mask, told apart from the static
+	// ones by a bit the colour mask leaves free, so the game can switch it at any time.
+	if (m_ps4_dyn_blend && !(p.cms.key & 0x10) && !IsDATEModePrimIDInit(p.ps.date))
 	{
 		PipelineSelector shared = p;
 		shared.bs = {};
-		shared.cms.key = 0xF;
+		shared.cms.key = 0x1F;
 		return GetTFXPipeline(shared);
 	}
 #endif
@@ -7236,11 +7237,29 @@ VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
 	return pipeline;
 }
 
+#if defined(PCSX2_PS4_VM_BOOT)
+std::atomic<bool> g_ps4_dyn_blend{false}; // "Mezcla dinámica" (ps4/vm/main.cpp, per game)
+#endif
+
 bool GSDeviceVK::BindDrawPipeline(const PipelineSelector& p)
 {
+#if defined(PCSX2_PS4_VM_BOOT)
+	m_ps4_dyn_blend = m_ps4_dyn_blend_supported && g_ps4_dyn_blend.load(std::memory_order_relaxed);
+#endif
 	VkPipeline pipeline = GetTFXPipeline(p);
 	if (pipeline == VK_NULL_HANDLE)
 		return false;
+#if defined(PCSX2_PS4_VM_BOOT)
+	if (PS4GSProfile::enabled && pipeline != m_current_pipeline)
+	{
+		// (AI-assisted) Diagnostics: what differs from the last draw's selector when the pipeline changes.
+		static PipelineSelector s_last;
+		PS4GSProfile::CountPipelineChange(p.vs.key != s_last.vs.key, p.ps.key_lo ^ s_last.ps.key_lo,
+			p.ps.key_hi ^ s_last.ps.key_hi, p.dss.key != s_last.dss.key, p.bs.key != s_last.bs.key,
+			p.cms.key != s_last.cms.key, p.key != s_last.key);
+		s_last = p;
+	}
+#endif
 #ifdef ORBIS_VULKAN
 	OrbisVkTracePipe(p.ps.key_lo, p.ps.key_hi, static_cast<u8>(p.feedback_loop_flags), m_tfx_textures[0], m_tfx_textures[1],
 		m_tfx_textures[2], reinterpret_cast<u64>(pipeline));

@@ -82,6 +82,25 @@ void PS4GSProfile::LogInterval(double seconds)
 			static_cast<unsigned long long>(vk_texture_updates), static_cast<unsigned long long>(vk_ubo_binds),
 			static_cast<unsigned long long>(vk_scissor_sets), static_cast<unsigned long long>(vk_dyn_blend_sets));
 	vk_state_applies = vk_pipeline_binds = vk_texture_updates = vk_ubo_binds = vk_scissor_sets = vk_dyn_blend_sets = 0;
+	if (pipe_changes)
+	{
+		char text[640];
+		int length = std::snprintf(text, sizeof(text),
+			"GS pipeline changes: interval=%.3f changes=%llu differ: vs=%llu ps=%llu dss=%llu blend=%llu colour_mask=%llu other=%llu | ps bits:",
+			seconds, static_cast<unsigned long long>(pipe_changes), static_cast<unsigned long long>(pipe_vs),
+			static_cast<unsigned long long>(pipe_ps), static_cast<unsigned long long>(pipe_dss),
+			static_cast<unsigned long long>(pipe_bs), static_cast<unsigned long long>(pipe_cms),
+			static_cast<unsigned long long>(pipe_other));
+		for (const PSXor& e : pipe_ps_xor)
+			if (e.count && length < static_cast<int>(sizeof(text)) - 48)
+				length += std::snprintf(text + length, sizeof(text) - length, " %016llx:%016llx=%llu",
+					static_cast<unsigned long long>(e.hi), static_cast<unsigned long long>(e.lo),
+					static_cast<unsigned long long>(e.count));
+		ProbeLog("%s\n", text);
+	}
+	pipe_changes = pipe_vs = pipe_ps = pipe_dss = pipe_bs = pipe_cms = pipe_other = 0;
+	for (PSXor& e : pipe_ps_xor)
+		e = {};
 	constexpr const char* gif_names[] = {"packed_unknown", "packed_ad_only", "packed_stq_rgbaxyzf2",
 		"packed_stq_rgbaxyz2", "reglist", "image", "image2", "other"};
 	static_assert(std::size(gif_names) == GIFCount);

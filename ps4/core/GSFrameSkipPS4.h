@@ -21,7 +21,7 @@ namespace PS4GSFrameSkip
 		Off = 0,
 		Auto = 1, // skip the next frame when the GS thread was busy for (nearly) all of the last drawn one
 		Half = 2, // every other frame
-		AutoMax = 3, // like Auto, and up to two skipped frames in a row while the GS thread stays saturated
+		AutoMax = 3, // like Auto, and up to four skipped frames in a row while the GS thread stays saturated
 	};
 
 	// The game's choice (launcher setting, per game); read by the EE thread to post display writes.
@@ -29,6 +29,12 @@ namespace PS4GSFrameSkip
 
 	// GS thread: the current game frame's draws are discarded.
 	extern bool skipping;
+	// GS thread: and its vertices aren't even queued (GSState's PS4Skip* handlers). Only when a display write ends
+	// the frame: a frame copied to the screen is found from its draws, which these handlers don't make.
+	extern bool lite_skip;
+	// GS thread: vertex work in a skipped frame, which queues no draws, so a display write can tell frames apart.
+	inline unsigned skipped_work = 0;
+	inline void NoteSkippedWork() { skipped_work++; }
 
 	// GS thread state, back to drawing every frame (game start, GS reset, state load).
 	void Reset();
