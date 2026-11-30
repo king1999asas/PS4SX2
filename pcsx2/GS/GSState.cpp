@@ -2365,6 +2365,9 @@ void GSState::FlushDraw(GSFlushReason reason)
 				return;
 		}
 		m_state_flush_reason = reason;
+#if defined(PCSX2_PS4_VM_BOOT)
+		PS4GSProfile::CountFlush(static_cast<u32>(reason), m_dirty_gs_regs); // (AI-assisted) diagnostics: draw cuts
+#endif
 
 		// Used to prompt the current draw that it's modifying its own CLUT.
 		CheckCLUTValidity(m_prev_env.PRIM.PRIM);

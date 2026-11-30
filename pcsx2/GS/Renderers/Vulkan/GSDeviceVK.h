@@ -475,8 +475,9 @@ private:
 	std::unordered_map<GSHWDrawConfig::PSSelector, VkShaderModule, GSHWDrawConfig::PSSelectorHash>
 		m_tfx_fragment_shaders;
 	std::unordered_map<PipelineSelector, VkPipeline, PipelineSelectorHash> m_tfx_pipelines;
-#ifdef ORBIS_VULKAN
+#if defined(ORBIS_VULKAN) || defined(PCSX2_PS4)
 	// vk-285-90: GetTFXPipeline's direct-mapped cache in front of m_tfx_pipelines (was the last lookup alone).
+	// (AI-assisted) PS4 too (PKG-93): Bee Movie's heavy spot binds a pipeline for ~30,000 draws a second.
 	struct OrbisPipeSlot
 	{
 		PipelineSelector sel;

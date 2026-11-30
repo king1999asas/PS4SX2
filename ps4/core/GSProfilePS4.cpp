@@ -3,6 +3,8 @@
 #include "GSProfilePS4.h"
 #include "GS/GSPerfMon.h"
 
+#include <cstdio>
+
 extern void ProbeLog(const char* format, ...);
 
 void PS4GSProfile::LogInterval(double seconds)
@@ -44,6 +46,35 @@ void PS4GSProfile::LogInterval(double seconds)
 			static_cast<unsigned long long>(flip_poll_not_ready), static_cast<unsigned long long>(flip_poll_other),
 			flip_poll_last_other);
 	flip_poll_success = flip_poll_timeout = flip_poll_not_ready = flip_poll_other = 0;
+	if (flush_draws)
+	{
+		// GSState::GSFlushReason bits and REG_DIRTY bits, in their order.
+		constexpr const char* reasons[16] = {"unknown", "reset", "context_change", "clut_change", "gs_transfer",
+			"upload_dirty_tex", "upload_dirty_frame", "upload_dirty_zbuf", "local_to_local", "download_fifo",
+			"save_state", "load_state", "auto_flush", "vsync", "gs_reopen", "vertex_count"};
+		constexpr const char* regs[20] = {"ALPHA", "CLAMP", "COLCLAMP", "DIMX", "DTHE", "FBA", "FOGCOL", "FRAME",
+			"MIPTBP1", "MIPTBP2", "PABE", "PRIM", "SCANMSK", "SCISSOR", "TEST", "TEX0", "TEX1", "TEXA", "XYOFFSET",
+			"ZBUF"};
+		char text[640];
+		int length = std::snprintf(text, sizeof(text), "GS draw cuts: interval=%.3f draws=%llu reasons:", seconds,
+			static_cast<unsigned long long>(flush_draws));
+		for (u32 bit = 0; bit < 16 && length < static_cast<int>(sizeof(text)) - 48; bit++)
+			if (flush_reasons[bit])
+				length += std::snprintf(text + length, sizeof(text) - length, " %s=%llu", reasons[bit],
+					static_cast<unsigned long long>(flush_reasons[bit]));
+		length += std::snprintf(text + length, sizeof(text) - length, " | changed: none=%llu",
+			static_cast<unsigned long long>(flush_no_dirty));
+		for (u32 bit = 0; bit < 20 && length < static_cast<int>(sizeof(text)) - 32; bit++)
+			if (flush_dirty[bit])
+				length += std::snprintf(text + length, sizeof(text) - length, " %s=%llu", regs[bit],
+					static_cast<unsigned long long>(flush_dirty[bit]));
+		ProbeLog("%s\n", text);
+	}
+	for (auto& v : flush_reasons)
+		v = 0;
+	for (auto& v : flush_dirty)
+		v = 0;
+	flush_draws = flush_no_dirty = 0;
 	constexpr const char* gif_names[] = {"packed_unknown", "packed_ad_only", "packed_stq_rgbaxyzf2",
 		"packed_stq_rgbaxyz2", "reglist", "image", "image2", "other"};
 	static_assert(std::size(gif_names) == GIFCount);

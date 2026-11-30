@@ -75,6 +75,23 @@ namespace PS4GSProfile
 		u32 random = 0x47494635;
 	};
 	inline Counter counters[Count];
+	// (AI-assisted) Why each draw was cut from the next (GSState::FlushDraw): its GSFlushReason bit, and the
+	// registers that changed since the draw before it (GSState's REG_DIRTY bits, 20 of them). GS thread.
+	inline u64 flush_reasons[16] = {};
+	inline u64 flush_dirty[24] = {};
+	inline u64 flush_draws = 0, flush_no_dirty = 0;
+	inline void CountFlush(u32 reason, u32 dirty)
+	{
+		if (!enabled)
+			return;
+		++flush_draws;
+		for (u32 bit = 0; bit < 16; bit++)
+			flush_reasons[bit] += (reason >> bit) & 1;
+		if (!dirty)
+			++flush_no_dirty;
+		for (u32 bit = 0; bit < 24; bit++)
+			flush_dirty[bit] += (dirty >> bit) & 1;
+	}
 	// (AI-assisted) PS4CompleteDeferredFlip's non-blocking fence checks, by result (GS thread).
 	inline u64 flip_poll_success = 0, flip_poll_timeout = 0, flip_poll_not_ready = 0, flip_poll_other = 0;
 	inline int flip_poll_last_other = 0;

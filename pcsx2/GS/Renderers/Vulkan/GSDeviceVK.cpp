@@ -6731,7 +6731,7 @@ void GSDeviceVK::DestroyResources()
 
 	for (auto& it : m_tfx_pipelines)
 		vkDestroyPipeline(m_device, it.second, nullptr);
-#ifdef ORBIS_VULKAN
+#if defined(ORBIS_VULKAN) || defined(PCSX2_PS4)
 	for (OrbisPipeSlot& slot : m_orbis_pipe_cache) // vk-285-90
 		slot.pipeline = VK_NULL_HANDLE;
 #endif
@@ -7121,7 +7121,7 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 
 VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
 {
-#ifdef ORBIS_VULKAN
+#if defined(ORBIS_VULKAN) || defined(PCSX2_PS4)
 	// PS5 port (vk-285-85): consecutive draws often repeat the selector; the hash and map lookup were
 	// ~1.3% of the GS thread in vk-285-84's Shadow of the Colossus profile. vk-285-90: a 64-entry
 	// direct-mapped cache instead of the last lookup alone (the map lookup was still ~1.5% in vk-285-89's:
@@ -7136,7 +7136,7 @@ VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
 	const auto it = m_tfx_pipelines.find(p);
 	if (it != m_tfx_pipelines.end())
 	{
-#ifdef ORBIS_VULKAN
+#if defined(ORBIS_VULKAN) || defined(PCSX2_PS4)
 		slot.sel = p;
 		slot.pipeline = it->second;
 #endif
@@ -7145,7 +7145,7 @@ VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
 
 	VkPipeline pipeline = CreateTFXPipeline(p);
 	m_tfx_pipelines.emplace(p, pipeline);
-#ifdef ORBIS_VULKAN
+#if defined(ORBIS_VULKAN) || defined(PCSX2_PS4)
 	slot.sel = p;
 	slot.pipeline = pipeline;
 #endif
