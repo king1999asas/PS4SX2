@@ -176,7 +176,11 @@ bool PS4Port::VulkanVideoOut::WaitForFlip(OrbisKernelUseconds timeout)
 		OrbisKernelEvent event{};
 		int count = 0;
 		OrbisKernelUseconds current_timeout = timeout;
-		const int result = sceKernelWaitEqueue(m_flip_queue, &event, 1, &count, &current_timeout);
+		int result;
+		// (AI-assisted) SCE_KERNEL_ERROR_EINTR: a signal (the CPU sampler's SIGPROF) ended the wait; wait again.
+		while ((result = sceKernelWaitEqueue(m_flip_queue, &event, 1, &count, &current_timeout)) == static_cast<int>(0x80020004))
+		{
+		}
 		if (result != 0 || count != 1)
 		{
 			Log("VideoOut: flip wait failed: %#x count=%d frame=%llu pending=%u", result, count,
@@ -219,7 +223,11 @@ bool PS4Port::VulkanVideoOut::Acquire()
 		OrbisKernelEvent event{};
 		int count = 0;
 		OrbisKernelUseconds timeout = 5000000;
-		const int result = sceKernelWaitEqueue(m_flip_queue, &event, 1, &count, &timeout);
+		int result;
+		// (AI-assisted) SCE_KERNEL_ERROR_EINTR: a signal (the CPU sampler's SIGPROF) ended the wait; wait again.
+		while ((result = sceKernelWaitEqueue(m_flip_queue, &event, 1, &count, &timeout)) == static_cast<int>(0x80020004))
+		{
+		}
 		if (result != 0 || count != 1)
 		{
 			Log("VideoOut: flip wait failed: %#x count=%d frame=%llu pending=%u", result, count,

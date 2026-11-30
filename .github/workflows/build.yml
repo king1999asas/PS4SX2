@@ -73,6 +73,9 @@ jobs:
           cp ps4/vm/build/{eboot.bin,vm_boot,vm_boot.oelf} ci-output/
           printf 'Commit: %s\nBuild ID: %s\nSDK SHA256: %s\nEE JIT block profile: %s\nComplete diagnostics include IPU profiling when enabled in launcher settings.\n' "$GITHUB_SHA" "$PCSX2_VM_BUILD_ID" "$PS4_SDK_SHA256" "$PCSX2_VM_EE_BLOCK_PROFILE" > ci-output/build-info.txt
           clang-21 --version >> ci-output/build-info.txt
+          # (AI-assisted) The function table for the on-console CPU sampler (ps4/core/CPUSamplerPS4.cpp).
+          python3 tools/ci/make-syms.py "$(command -v llvm-nm-21 || command -v llvm-nm)" ps4/vm/build/vm_boot ci-output/vm_boot.syms || echo "make-syms failed; the sampler will show ELF addresses"
+          ls -l ci-output/vm_boot.syms || true
 
       - name: Upload executable and symbols
         uses: actions/upload-artifact@v7
@@ -83,6 +86,7 @@ jobs:
             ci-output/vm_boot
             ci-output/vm_boot.oelf
             ci-output/build-info.txt
+            ci-output/vm_boot.syms
           if-no-files-found: error
           retention-days: 14
 
@@ -129,6 +133,9 @@ jobs:
       - name: Build and validate PKG
         run: |
           New-Item -ItemType Directory -Force ci-output | Out-Null
+          # (AI-assisted) The CPU sampler's function table goes into the PKG with the shaders (packaged recursively):
+          # /app0/resources/shaders/common/vm_boot.syms.
+          if (Test-Path -LiteralPath ps4/vm/build/vm_boot.syms) { Copy-Item -LiteralPath ps4/vm/build/vm_boot.syms -Destination bin/resources/shaders/common/vm_boot.syms }
           & ./ps4/vm/build-package.ps1 -Toolchain "$env:RUNNER_TEMP/ps4-sdk/windows/openorbis" *> ci-output/package.log
           $packages = @(Get-ChildItem ps4/vm/build/package -Filter '*.pkg' -File)
           if ($packages.Count -ne 1) { throw 'Expected exactly one validated package.' }

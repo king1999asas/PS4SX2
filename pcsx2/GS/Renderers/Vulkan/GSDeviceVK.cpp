@@ -6,6 +6,9 @@
 #include "GS/GSGL.h"
 #include "GS/GSPerfMon.h"
 #include "ps4/core/GSProfilePS4.h"
+#if defined(PCSX2_PS4_VM_BOOT)
+#include "ps4/core/CPUSamplerPS4.h"
+#endif
 #include "GS/GSUtil.h"
 #include "GS/Renderers/Vulkan/GSDeviceVK.h"
 #include "GS/Renderers/Vulkan/VKBuilders.h"
@@ -1250,6 +1253,9 @@ void GSDeviceVK::WaitForFenceCounter(u64 fence_counter)
 void GSDeviceVK::WaitForGPUIdle()
 {
 	ORBIS_VKW(6);
+#if defined(PCSX2_PS4_VM_BOOT)
+	PS4CPUSampler::SignalBlock no_sampling; // the driver's wait doesn't expect a signal
+#endif
 	vkDeviceWaitIdle(m_device);
 }
 
@@ -2299,6 +2305,9 @@ void GSDeviceVK::WaitForCommandBufferCompletion(u32 index)
 	VkResult res;
 	{
 		PS4_GS_SCOPE(FenceWaitGPU); // (AI-assisted) diagnostics: the GPU wait alone, without the cleanup after it
+#if defined(PCSX2_PS4_VM_BOOT)
+		PS4CPUSampler::SignalBlock no_sampling; // the driver's wait doesn't expect a signal
+#endif
 		res = vkWaitForFences(m_device, 1, &m_frame_resources[index].fence, VK_TRUE, UINT64_MAX);
 	}
 	if (res != VK_SUCCESS)
@@ -2498,6 +2507,9 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
 		// storent) are weakly ordered; this orders them before the submission that lets the GPU read them.
 		_mm_sfence();
 #endif
+#if defined(PCSX2_PS4_VM_BOOT)
+		PS4CPUSampler::SignalBlock no_sampling; // the driver's submission doesn't expect a signal
+#endif
 		res = vkQueueSubmit(m_graphics_queue, 1, &submit_info, resources.fence);
 	}
 	if (res != VK_SUCCESS)
@@ -2546,7 +2558,12 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
 		}
 #endif
 		// (AI-assisted) RADV has no WSI on PS4. Wait for the rendered linear image before handing it to VideoOut.
-		res = vkWaitForFences(m_device, 1, &resources.fence, VK_TRUE, UINT64_MAX);
+		{
+#if defined(PCSX2_PS4_VM_BOOT)
+			PS4CPUSampler::SignalBlock no_sampling; // the driver's wait doesn't expect a signal
+#endif
+			res = vkWaitForFences(m_device, 1, &resources.fence, VK_TRUE, UINT64_MAX);
+		}
 		if (res != VK_SUCCESS)
 		{
 			LOG_VULKAN_ERROR(res, "VK: waiting for the PS4 scanout image failed: ");
@@ -2610,6 +2627,9 @@ bool GSDeviceVK::PS4CompleteDeferredFlip(u64 timeout_ns)
 			// (an error is reported by the blocking wait of the next shown frame). Results counted for diagnostics;
 			// flip_poll times the check and the bookkeeping: it should take no time.
 			PS4_GS_SCOPE(FlipPoll);
+#if defined(PCSX2_PS4_VM_BOOT)
+			PS4CPUSampler::SignalBlock no_sampling; // the driver's wait doesn't expect a signal
+#endif
 			const VkResult status = vkWaitForFences(m_device, 1, &resources.fence, VK_TRUE, timeout_ns);
 			if (PS4GSProfile::enabled)
 			{

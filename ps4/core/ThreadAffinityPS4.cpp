@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "ThreadAffinityPS4.h"
+#include "CPUSamplerPS4.h"
+
+#include <cstring>
 
 #include <atomic>
 #include <cstdio>
@@ -51,6 +54,10 @@ namespace PS4ThreadAffinity
 
 	void PinCurrentThread(const char* role, int core)
 	{
+		// (AI-assisted) The CPU sampler's threads (sampled only with full diagnostics): the emulation threads, not the
+		// audio thread, whose blocking audio-out call isn't known to take a signal.
+		if (role && (std::strcmp(role, "EE") == 0 || std::strcmp(role, "GS") == 0 || std::strcmp(role, "VU1") == 0))
+			PS4CPUSampler::RegisterCurrentThread(role);
 		BoostCurrentThread(role);
 		if (!IsEnabled())
 		{

@@ -205,7 +205,13 @@ void Threading::KernelSemaphore::Wait()
 #ifdef _WIN32
 	WaitForSingleObject(m_sema, INFINITE);
 #elif defined(PCSX2_PS4)
-	pxAssertRel(sceKernelWaitSema(m_sema, 1, nullptr) == 0, "PS4 kernel semaphore wait failed");
+	// (AI-assisted) A signal (the CPU sampler's SIGPROF, ps4/core/CPUSamplerPS4.cpp) can end the wait with
+	// SCE_KERNEL_ERROR_EINTR without a post: wait again.
+	int rc;
+	while ((rc = sceKernelWaitSema(m_sema, 1, nullptr)) == static_cast<int>(0x80020004))
+	{
+	}
+	pxAssertRel(rc == 0, "PS4 kernel semaphore wait failed");
 #else
 	// A signal handler (the PS5 port's EE profiler, vk-285-8) makes sem_wait return EINTR without a post.
 	while (sem_wait(&m_sema) != 0 && errno == EINTR)
@@ -231,7 +237,11 @@ bool Threading::KernelSemaphore::TimedWait(u32 timeout_ms)
 	return WaitForSingleObject(m_sema, timeout_ms) == WAIT_OBJECT_0;
 #elif defined(PCSX2_PS4)
 	OrbisKernelUseconds usec = static_cast<OrbisKernelUseconds>(timeout_ms) * 1000ULL;
-	const int rc = sceKernelWaitSema(m_sema, 1, &usec);
+	int rc;
+	// (AI-assisted) Interrupted by a signal (SCE_KERNEL_ERROR_EINTR): wait again for the time left.
+	while ((rc = sceKernelWaitSema(m_sema, 1, &usec)) == static_cast<int>(0x80020004) && usec != 0)
+	{
+	}
 	// 0 = signaled, 0x8002003C = ETIMEDOUT, otherwise error/dead.
 	return rc == 0;
 #else

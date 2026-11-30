@@ -29,6 +29,7 @@
 #include "ps4/core/VulkanVideoOut.h"
 #include "ps4/core/ThreadCPUMetricsPS4.h"
 #include "ps4/core/ThreadAffinityPS4.h"
+#include "ps4/core/CPUSamplerPS4.h"
 #include "ps4/core/AudioStreamPS4.h"
 #include "ps4/core/ProbeLoggerPS4.h"
 #include "ps4/core/TelemetryPS4.h"
@@ -1661,6 +1662,7 @@ void VMHostPoll()
 					vkdev->PS4HasDeferredFlip() ? 1 : 0);
 		}
 		PS4EEHotspots::LogInterval(interval);
+		PS4CPUSampler::LogInterval(interval);
 		if (PS4EEHotspots::enabled && (psxRegs.pc & 0x1fffffffu) < 0x200000u)
 		{
 			// Where the IOP sits when it hands control back to the EE (diagnostics only).
@@ -2642,6 +2644,10 @@ static void* RunVM(void*)
 		const bool hotspot_marker = access("/data/PS4SX2/vm-ee-hotspots", F_OK) == 0 && access("/data/PS4SX2/vm-no-ee-hotspots", F_OK) != 0;
 		PS4EEHotspots::Reset(hotspot_marker || s_verbose_diag);
 		PS4EEHotspots::ResetVU1ProgramProfile(hotspot_marker || s_verbose_diag);
+		// (AI-assisted) The CPU sampler (ps4/core/CPUSamplerPS4.cpp) with full diagnostics: which functions each
+		// emulation thread spends its time in. Off with /data/PS4SX2/vm-no-cpu-sampler.
+		if ((hotspot_marker || s_verbose_diag) && access("/data/PS4SX2/vm-no-cpu-sampler", F_OK) != 0)
+			PS4CPUSampler::Start();
 		ProbeLog("VU1 program sampling: %s (all entries; per-second run and guest-cycle counts by PC)\n",
 			(hotspot_marker || s_verbose_diag) ? "enabled" : "disabled for performance");
 		ProbeLog("EE hotspots: %s; event and IPU-call frequencies, not CPU-time shares (disable with /data/PS4SX2/vm-no-ee-hotspots)\n",
