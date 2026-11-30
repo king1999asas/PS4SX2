@@ -48,6 +48,7 @@ public:
 		bool vk_khr_shader_non_semantic_info : 1;
 		bool vk_ext_attachment_feedback_loop_layout : 1;
 		bool vk_ext_fragment_shader_interlock : 1;
+		bool vk_ext_extended_dynamic_state3 : 1;
 	};
 
 	// Global state accessors
@@ -484,6 +485,14 @@ private:
 		VkPipeline pipeline = VK_NULL_HANDLE;
 	};
 	std::array<OrbisPipeSlot, 64> m_orbis_pipe_cache{};
+	// (AI-assisted) PS4 dynamic blend state (VK_EXT_extended_dynamic_state3): TFX pipelines leave blending and the
+	// colour write mask to the draw, so draws that differ only in blending share one pipeline. In Bee Movie's heavy
+	// spot 96% of ~30k draws a second bound another pipeline (PKG-98), each one re-emitting the shaders' state.
+	bool m_ps4_dyn_blend = false; // in use (extension, features, entry points; /data/PS4SX2/vm-no-dyn-blend off)
+	bool m_current_pipeline_dyn = false; // the pipeline to bind takes its blend from the draw
+	u64 m_ps4_dyn_blend_want = 0; // the draw's blend, packed
+	u64 m_ps4_dyn_blend_set = ~0ull; // the blend last set on the command buffer (~0: none since a pipeline bind)
+	void PS4ApplyDynamicBlend(VkCommandBuffer cmdbuf);
 #endif
 
 	VkRenderPass m_utility_color_render_pass_load = VK_NULL_HANDLE;
@@ -754,6 +763,7 @@ private:
 		DIRTY_FLAG_VS_CONSTANT_BUFFER = (1 << 15),
 		DIRTY_FLAG_PS_CONSTANT_BUFFER = (1 << 16),
 		DIRTY_FLAG_VS_PUSH_CONSTANTS = (1 << 17),
+		DIRTY_FLAG_DYN_BLEND = (1 << 18), // PS4: the draw's blend differs from the one set (dynamic blend state)
 
 		DIRTY_FLAG_TFX_TEXTURE_TEX = (DIRTY_FLAG_TFX_TEXTURE_0 << 0),
 		DIRTY_FLAG_TFX_TEXTURE_PALETTE = (DIRTY_FLAG_TFX_TEXTURE_0 << 1),
@@ -773,7 +783,8 @@ private:
 		DIRTY_TFX_STATE = DIRTY_BASE_STATE | DIRTY_FLAG_TFX_TEXTURES,
 		DIRTY_UTILITY_STATE = DIRTY_BASE_STATE | DIRTY_FLAG_UTILITY_TEXTURE,
 		DIRTY_CONSTANT_BUFFER_STATE = DIRTY_FLAG_VS_CONSTANT_BUFFER | DIRTY_FLAG_PS_CONSTANT_BUFFER | DIRTY_FLAG_VS_PUSH_CONSTANTS,
-		ALL_DIRTY_STATE = DIRTY_BASE_STATE | DIRTY_TFX_STATE | DIRTY_UTILITY_STATE | DIRTY_CONSTANT_BUFFER_STATE,
+		ALL_DIRTY_STATE = DIRTY_BASE_STATE | DIRTY_TFX_STATE | DIRTY_UTILITY_STATE | DIRTY_CONSTANT_BUFFER_STATE |
+		                  DIRTY_FLAG_DYN_BLEND,
 	};
 
 	enum class PipelineLayout

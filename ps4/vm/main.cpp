@@ -548,14 +548,14 @@ namespace SessionSummary
 		std::snprintf(line, sizeof(line),
 			"Ajustes: perfil %s · CPU EE %s · saltar ciclos %s · carga rápida %s · JIT rápido %s · lecturas GPU %s · "
 			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s · atajos del kernel %s · saltar fotogramas %s · "
-			"agrupar dibujos %s\n",
+			"agrupar dibujos %s · mezcla dinámica %s\n",
 			profile_names[profile], ee, ee_skip == 0 ? "no" : ee_skip == 1 ? "nivel 1" : ee_skip == 2 ? "nivel 2" : "nivel 3",
 			fast_cdvd ? "sí" : "no", fast_jit == 2 ? "máximo" : fast_jit == 1 ? "seguro" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
 			fast_math ? "rápida" : "normal", audio ? "sí" : "no", fast_boot ? "saltar" : "mostrar",
 			marker("vm-no-kernel-hle") ? "no" : "sí",
 			marker("vm-gs-frameskip-max") ? "auto máximo" : marker("vm-gs-frameskip-half") ? "1 de cada 2" :
 			marker("vm-gs-frameskip-auto") ? "auto" : "no",
-			marker("vm-gs-draw-buffering") ? "sí" : "no");
+			marker("vm-gs-draw-buffering") ? "sí" : "no", marker("vm-no-dyn-blend") ? "no" : "sí");
 		std::string text = line;
 		text += "Parches: " + join(patches) + " · Trucos: " + join(cheats) + "\n";
 		const bool diagnostics = marker("vm-ee-hotspots") || marker("vm-profile-perf") ||

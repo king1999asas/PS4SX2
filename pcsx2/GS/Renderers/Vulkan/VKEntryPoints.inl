@@ -235,6 +235,11 @@ VULKAN_DEVICE_ENTRY_POINT(vkReleaseFullScreenExclusiveModeEXT, false)
 // VK_EXT_calibrated_timestamps
 VULKAN_DEVICE_ENTRY_POINT(vkGetCalibratedTimestampsEXT, false)
 
+// VK_EXT_extended_dynamic_state3 (PS4: blend state set per draw instead of a pipeline per blend mode)
+VULKAN_DEVICE_ENTRY_POINT(vkCmdSetColorBlendEnableEXT, false)
+VULKAN_DEVICE_ENTRY_POINT(vkCmdSetColorBlendEquationEXT, false)
+VULKAN_DEVICE_ENTRY_POINT(vkCmdSetColorWriteMaskEXT, false)
+
 // VK_KHR_push_descriptor
 VULKAN_DEVICE_ENTRY_POINT(vkCmdPushDescriptorSetKHR, false)
 

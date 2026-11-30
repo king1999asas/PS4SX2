@@ -85,7 +85,8 @@ namespace PS4GSProfile
 	inline int flip_poll_last_other = 0;
 	// (AI-assisted) Vulkan state each draw changes (GSDeviceVK::ApplyTFXState), to see what the per-draw driver
 	// time goes to: a pipeline bind re-emits the most state in RADV. GS thread.
-	inline u64 vk_state_applies = 0, vk_pipeline_binds = 0, vk_texture_updates = 0, vk_ubo_binds = 0, vk_scissor_sets = 0;
+	inline u64 vk_state_applies = 0, vk_pipeline_binds = 0, vk_texture_updates = 0, vk_ubo_binds = 0, vk_scissor_sets = 0,
+		vk_dyn_blend_sets = 0;
 	// (AI-assisted) "Agrupar dibujos" (upstream's draw buffering): draws kept apart in another buffer instead of
 	// cutting, and the cuts it couldn't avoid (GSState::CheckFlushes). Counted whenever the option is on.
 	inline u64 drawbuf_kept = 0, drawbuf_flushed = 0;

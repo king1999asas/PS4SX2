@@ -548,6 +548,13 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
 
 	m_optional_extensions.vk_ext_fragment_shader_interlock = SupportsExtension(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME, false);
 
+#if defined(PCSX2_PS4)
+	// (AI-assisted) Dynamic blend state (GSDeviceVK.h, m_ps4_dyn_blend). Off with /data/PS4SX2/vm-no-dyn-blend
+	// (launcher: "Mezcla dinámica: No").
+	m_optional_extensions.vk_ext_extended_dynamic_state3 = access("/data/PS4SX2/vm-no-dyn-blend", F_OK) != 0 &&
+		SupportsExtension(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, false);
+#endif
+
 	return true;
 }
 
@@ -770,6 +777,34 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
 		Vulkan::AddPointerToChain(&device_info, &fragment_shader_interlock_ext_feature);
 	}
 
+#if defined(PCSX2_PS4)
+	// (AI-assisted) Dynamic blend state: blend enable, blend equation and colour write mask, if all three are there.
+	VkPhysicalDeviceExtendedDynamicState3FeaturesEXT eds3_feature = {
+		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
+	if (m_optional_extensions.vk_ext_extended_dynamic_state3)
+	{
+		VkPhysicalDeviceExtendedDynamicState3FeaturesEXT supported = {
+			VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
+		VkPhysicalDeviceFeatures2 features2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &supported};
+		vkGetPhysicalDeviceFeatures2(m_physical_device, &features2);
+		if (supported.extendedDynamicState3ColorBlendEnable && supported.extendedDynamicState3ColorBlendEquation &&
+			supported.extendedDynamicState3ColorWriteMask)
+		{
+			eds3_feature.extendedDynamicState3ColorBlendEnable = VK_TRUE;
+			eds3_feature.extendedDynamicState3ColorBlendEquation = VK_TRUE;
+			eds3_feature.extendedDynamicState3ColorWriteMask = VK_TRUE;
+			Vulkan::AddPointerToChain(&device_info, &eds3_feature);
+		}
+		else
+		{
+			Console.WriteLn("VK: extended_dynamic_state3 lacks blend enable/equation/write mask (%u/%u/%u)",
+				supported.extendedDynamicState3ColorBlendEnable, supported.extendedDynamicState3ColorBlendEquation,
+				supported.extendedDynamicState3ColorWriteMask);
+			m_optional_extensions.vk_ext_extended_dynamic_state3 = false;
+		}
+	}
+#endif
+
 #ifdef PCSX2_PS4
 	// (AI-assisted) Bracket the driver call which did not return after Piglet in v0.48.
 	Console.WriteLn("STAGE: Vulkan vkCreateDevice begin");
@@ -787,6 +822,12 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
 	// With the device created, we can fill the remaining entry points.
 	if (!Vulkan::LoadVulkanDeviceFunctions(m_device))
 		return false;
+#if defined(PCSX2_PS4)
+	m_ps4_dyn_blend = m_optional_extensions.vk_ext_extended_dynamic_state3 && vkCmdSetColorBlendEnableEXT &&
+		vkCmdSetColorBlendEquationEXT && vkCmdSetColorWriteMaskEXT;
+	Console.WriteLn("VK: dynamic blend state (VK_EXT_extended_dynamic_state3): %s",
+		m_ps4_dyn_blend ? "on" : "off");
+#endif
 
 	// Grab the graphics and present queues.
 	vkGetDeviceQueue(m_device, m_graphics_queue_family_index, 0, &m_graphics_queue);
@@ -7022,7 +7063,14 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 
 	GSHWDrawConfig::BlendState pbs{p.bs};
 	GSHWDrawConfig::PSSelector pps{p.ps};
-	if (!p.bs.IsEffective(p.cms))
+#if defined(PCSX2_PS4)
+	// (AI-assisted) With dynamic blend state the draw sets blending and the write mask (PS4ApplyDynamicBlend); the
+	// selector here has them cleared (GetTFXPipeline), so the shader mustn't depend on them.
+	const bool dyn_blend = m_ps4_dyn_blend && !IsDATEModePrimIDInit(p.ps.date);
+#else
+	constexpr bool dyn_blend = false;
+#endif
+	if (!dyn_blend && !p.bs.IsEffective(p.cms))
 	{
 		// disable blending when colours are masked
 		pbs = {};
@@ -7063,6 +7111,12 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 	gpb.SetDynamicViewportAndScissorState();
 	gpb.AddDynamicState(VK_DYNAMIC_STATE_BLEND_CONSTANTS);
 	gpb.AddDynamicState(VK_DYNAMIC_STATE_LINE_WIDTH);
+	if (dyn_blend)
+	{
+		gpb.AddDynamicState(VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT);
+		gpb.AddDynamicState(VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT);
+		gpb.AddDynamicState(VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT);
+	}
 
 	// Shaders
 	gpb.SetVertexShader(vs);
@@ -7141,6 +7195,16 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 
 VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
 {
+#if defined(PCSX2_PS4)
+	// (AI-assisted) Dynamic blend state: one pipeline for every blend mode and write mask.
+	if (m_ps4_dyn_blend && (p.bs.key != 0 || p.cms.key != 0xF) && !IsDATEModePrimIDInit(p.ps.date))
+	{
+		PipelineSelector shared = p;
+		shared.bs = {};
+		shared.cms.key = 0xF;
+		return GetTFXPipeline(shared);
+	}
+#endif
 #if defined(ORBIS_VULKAN) || defined(PCSX2_PS4)
 	// PS5 port (vk-285-85): consecutive draws often repeat the selector; the hash and map lookup were
 	// ~1.3% of the GS thread in vk-285-84's Shadow of the Colossus profile. vk-285-90: a 64-entry
@@ -7183,9 +7247,66 @@ bool GSDeviceVK::BindDrawPipeline(const PipelineSelector& p)
 #endif
 
 	SetPipeline(pipeline);
+#if defined(PCSX2_PS4)
+	m_current_pipeline_dyn = m_ps4_dyn_blend && !IsDATEModePrimIDInit(p.ps.date);
+	if (m_current_pipeline_dyn)
+	{
+		// The draw's blend, packed like CreateTFXPipeline would build it (blending off when no colour is written).
+		const bool effective = p.bs.IsEffective(p.cms);
+		const u64 want = (effective && p.bs.enable) ?
+			(1ull | (static_cast<u64>(p.bs.src_factor) << 1) | (static_cast<u64>(p.bs.dst_factor) << 5) |
+				(static_cast<u64>(p.bs.op) << 9) | (static_cast<u64>(p.bs.src_factor_alpha) << 15) |
+				(static_cast<u64>(p.bs.dst_factor_alpha) << 19)) :
+			0ull;
+		m_ps4_dyn_blend_want = want | (static_cast<u64>(p.cms.wrgba) << 23);
+		if (m_ps4_dyn_blend_want != m_ps4_dyn_blend_set)
+			m_dirty_flags |= DIRTY_FLAG_DYN_BLEND;
+	}
+#endif
 
 	return ApplyTFXState();
 }
+
+#if defined(PCSX2_PS4)
+void GSDeviceVK::PS4ApplyDynamicBlend(VkCommandBuffer cmdbuf)
+{
+	// Same tables as CreateTFXPipeline.
+	static constexpr std::array<VkBlendFactor, 16> factors = {{VK_BLEND_FACTOR_SRC_COLOR,
+		VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,
+		VK_BLEND_FACTOR_SRC1_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR, VK_BLEND_FACTOR_SRC_ALPHA,
+		VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_DST_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,
+		VK_BLEND_FACTOR_SRC1_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA, VK_BLEND_FACTOR_CONSTANT_COLOR,
+		VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO}};
+	static constexpr std::array<VkBlendOp, 3> ops = {{VK_BLEND_OP_ADD, VK_BLEND_OP_SUBTRACT, VK_BLEND_OP_REVERSE_SUBTRACT}};
+	const u64 want = m_ps4_dyn_blend_want;
+	const VkBool32 enable = (want & 1) ? VK_TRUE : VK_FALSE;
+	VkColorBlendEquationEXT equation;
+	if (enable)
+	{
+		equation.srcColorBlendFactor = factors[(want >> 1) & 0xf];
+		equation.dstColorBlendFactor = factors[(want >> 5) & 0xf];
+		equation.colorBlendOp = ops[std::min<u32>(static_cast<u32>((want >> 9) & 0x3f), 2u)];
+		equation.srcAlphaBlendFactor = factors[(want >> 15) & 0xf];
+		equation.dstAlphaBlendFactor = factors[(want >> 19) & 0xf];
+	}
+	else
+	{
+		equation.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+		equation.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+		equation.colorBlendOp = VK_BLEND_OP_ADD;
+		equation.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+		equation.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+	}
+	equation.alphaBlendOp = VK_BLEND_OP_ADD;
+	const VkColorComponentFlags mask = static_cast<VkColorComponentFlags>((want >> 23) & 0xf);
+	vkCmdSetColorBlendEnableEXT(cmdbuf, 0, 1, &enable);
+	vkCmdSetColorBlendEquationEXT(cmdbuf, 0, 1, &equation);
+	vkCmdSetColorWriteMaskEXT(cmdbuf, 0, 1, &mask);
+	m_ps4_dyn_blend_set = want;
+	if (PS4GSProfile::enabled)
+		PS4GSProfile::vk_dyn_blend_sets++;
+}
+#endif
 
 void GSDeviceVK::InitializeState()
 {
@@ -7666,6 +7787,9 @@ void GSDeviceVK::SetScissor(const GSVector4i& scissor)
 
 void GSDeviceVK::SetPipeline(VkPipeline pipeline)
 {
+#if defined(PCSX2_PS4)
+	m_current_pipeline_dyn = false; // BindDrawPipeline sets it after for its TFX pipelines
+#endif
 	if (m_current_pipeline == pipeline)
 		return;
 
@@ -7689,7 +7813,14 @@ __ri void GSDeviceVK::ApplyBaseState(u32 flags, VkCommandBuffer cmdbuf)
 		vkCmdBindIndexBuffer(cmdbuf, m_index_buffer, 0, VK_INDEX_TYPE_UINT16);
 
 	if (flags & DIRTY_FLAG_PIPELINE)
+	{
 		vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_current_pipeline);
+#if defined(PCSX2_PS4)
+		// A pipeline with static blending (utility draws) overrides the dynamic one, and a new command buffer starts
+		// without it: set it again after every bind.
+		m_ps4_dyn_blend_set = ~0ull;
+#endif
+	}
 
 	if (flags & DIRTY_FLAG_VIEWPORT)
 		vkCmdSetViewport(cmdbuf, 0, 1, &m_viewport);
@@ -7718,7 +7849,7 @@ bool GSDeviceVK::ApplyTFXState(bool already_execed)
 
 	const VkCommandBuffer cmdbuf = GetCurrentCommandBuffer();
 	u32 flags = m_dirty_flags;
-	m_dirty_flags &= ~(DIRTY_TFX_STATE | DIRTY_CONSTANT_BUFFER_STATE | DIRTY_FLAG_TFX_UBO);
+	m_dirty_flags &= ~(DIRTY_TFX_STATE | DIRTY_CONSTANT_BUFFER_STATE | DIRTY_FLAG_TFX_UBO | DIRTY_FLAG_DYN_BLEND);
 #if defined(PCSX2_PS4_VM_BOOT)
 	if (PS4GSProfile::enabled)
 	{
@@ -7867,6 +7998,10 @@ bool GSDeviceVK::ApplyTFXState(bool already_execed)
 	}
 
 	ApplyBaseState(flags, cmdbuf);
+#if defined(PCSX2_PS4)
+	if (m_current_pipeline_dyn && m_ps4_dyn_blend_set != m_ps4_dyn_blend_want)
+		PS4ApplyDynamicBlend(cmdbuf);
+#endif
 	return true;
 }
 
