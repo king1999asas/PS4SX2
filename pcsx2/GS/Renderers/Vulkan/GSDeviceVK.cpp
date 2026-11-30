@@ -8,6 +8,7 @@
 #include "ps4/core/GSProfilePS4.h"
 #if defined(PCSX2_PS4_VM_BOOT)
 #include "ps4/core/CPUSamplerPS4.h"
+#include "ps4/core/VKWorkerPS4.h"
 #endif
 #include "GS/GSUtil.h"
 #include "GS/Renderers/Vulkan/GSDeviceVK.h"
@@ -822,6 +823,10 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
 	// With the device created, we can fill the remaining entry points.
 	if (!Vulkan::LoadVulkanDeviceFunctions(m_device))
 		return false;
+#if defined(PCSX2_PS4_VM_BOOT)
+	// (AI-assisted) "Dibujo en paralelo": vkCmd* calls can be replayed by a worker thread (ps4/core/VKWorkerPS4.cpp).
+	PS4VKWorker::Install();
+#endif
 #if defined(PCSX2_PS4)
 	m_ps4_dyn_blend_supported = m_optional_extensions.vk_ext_extended_dynamic_state3 && vkCmdSetColorBlendEnableEXT &&
 		vkCmdSetColorBlendEquationEXT && vkCmdSetColorWriteMaskEXT;

@@ -43,6 +43,25 @@ jobs:
       - name: Restore PS4 SDK
         run: python3 tools/ci/fetch-sdk.py --destination "$RUNNER_TEMP/ps4-sdk" --component linux
 
+      # (AI-assisted) Diagnostics: how the SDK's Mesa (RADV) was built. RADV's command recording is a large part
+      # of the GS thread on the console; an unoptimized or assert-enabled build would explain part of it.
+      - name: Inspect Mesa build flags
+        continue-on-error: true
+        run: |
+          M="$RUNNER_TEMP/ps4-sdk/linux/mesa"
+          echo "== Mesa directory"; ls "$M" | head -40 || true
+          if [ -f "$M/meson-info/intro-buildoptions.json" ]; then
+            python3 -c 'import json,sys; [print(o["name"], "=", o["value"]) for o in json.load(open(sys.argv[1])) if o["name"] in ("buildtype","optimization","debug","b_ndebug","b_lto","c_args","cpp_args")]' "$M/meson-info/intro-buildoptions.json" || true
+          fi
+          [ -f "$M/build.ninja" ] && { grep -o -- ' -O[0-3sgz] ' "$M/build.ninja" | sort | uniq -c || true; grep -c -- '-DNDEBUG' "$M/build.ninja" || true; }
+          [ -f "$M/compile_commands.json" ] && { grep -o -- ' -O[0-3sgz] ' "$M/compile_commands.json" | sort | uniq -c || true; }
+          A="$M/src/amd/vulkan/libvulkan_radeon.a"
+          ls -l "$A" || true
+          echo "assert file strings (radv_cmd_buffer.c): $(strings -a "$A" | grep -c 'radv_cmd_buffer.c' || true)"
+          echo "undefined assert references: $(nm -A "$A" 2>/dev/null | grep -c ' U __assert' || true)"
+          echo "objects with debug info: $(objdump -h "$A" 2>/dev/null | grep -c 'debug_info' || true)"
+          strings -a "$A" | grep -m3 -E 'clang version|GCC: ' || true
+
       - name: Install host build tools
         run: |
           set -euo pipefail

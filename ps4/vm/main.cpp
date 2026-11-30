@@ -29,6 +29,7 @@
 #include "ps4/core/VulkanVideoOut.h"
 #include "ps4/core/ThreadCPUMetricsPS4.h"
 #include "ps4/core/ThreadAffinityPS4.h"
+#include "ps4/core/VKWorkerPS4.h"
 #include "ps4/core/CPUSamplerPS4.h"
 #include "ps4/core/GSFrameSkipPS4.h"
 #include "ps4/core/AudioStreamPS4.h"
@@ -549,14 +550,15 @@ namespace SessionSummary
 		std::snprintf(line, sizeof(line),
 			"Ajustes: perfil %s · CPU EE %s · saltar ciclos %s · carga rápida %s · JIT rápido %s · lecturas GPU %s · "
 			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s · atajos del kernel %s · saltar fotogramas %s · "
-			"agrupar dibujos %s · mezcla dinámica %s\n",
+			"agrupar dibujos %s · mezcla dinámica %s · dibujo en paralelo %s\n",
 			profile_names[profile], ee, ee_skip == 0 ? "no" : ee_skip == 1 ? "nivel 1" : ee_skip == 2 ? "nivel 2" : "nivel 3",
 			fast_cdvd ? "sí" : "no", fast_jit == 2 ? "máximo" : fast_jit == 1 ? "seguro" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
 			fast_math ? "rápida" : "normal", audio ? "sí" : "no", fast_boot ? "saltar" : "mostrar",
 			marker("vm-no-kernel-hle") ? "no" : "sí",
 			marker("vm-gs-frameskip-max") ? "auto máximo" : marker("vm-gs-frameskip-half") ? "1 de cada 2" :
 			marker("vm-gs-frameskip-auto") ? "auto" : "no",
-			marker("vm-gs-draw-buffering") ? "sí" : "no", marker("vm-dyn-blend") ? "sí" : "no");
+			marker("vm-gs-draw-buffering") ? "sí" : "no", marker("vm-dyn-blend") ? "sí" : "no",
+			marker("vm-vk-worker") ? "sí" : "no");
 		std::string text = line;
 		text += "Parches: " + join(patches) + " · Trucos: " + join(cheats) + "\n";
 		const bool diagnostics = marker("vm-ee-hotspots") || marker("vm-profile-perf") ||
@@ -1700,6 +1702,7 @@ void VMHostPoll()
 		PS4EEHotspots::LogInterval(interval);
 		PS4CPUSampler::LogInterval(interval);
 		PS4GSFrameSkip::LogInterval(interval);
+		PS4VKWorker::LogInterval(interval);
 		if (EmuConfig.GS.UserHacks_DrawBuffering)
 		{
 			const u64 kept = PS4GSProfile::drawbuf_kept, flushed = PS4GSProfile::drawbuf_flushed;
@@ -2410,6 +2413,13 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 			const bool dyn_blend = access("/data/PS4SX2/vm-dyn-blend", F_OK) == 0;
 			g_ps4_dyn_blend.store(dyn_blend, std::memory_order_relaxed);
 			ProbeLog("GS dynamic blend: %s (Mezcla dinámica)\n", dyn_blend ? "on" : "off");
+		}
+		// (AI-assisted) "Dibujo en paralelo" (ps4/core/VKWorkerPS4.cpp), per game: takes effect at the next
+		// command buffer submitted.
+		{
+			const bool vk_worker = access("/data/PS4SX2/vm-vk-worker", F_OK) == 0;
+			PS4VKWorker::requested.store(vk_worker, std::memory_order_relaxed);
+			ProbeLog("GS Vulkan worker: %s (Dibujo en paralelo)\n", vk_worker ? "requested" : "off");
 		}
 		PS4GSProfile::drawbuf_kept = PS4GSProfile::drawbuf_flushed = 0;
 		ProbeLog("GS draw buffering: %s (Agrupar dibujos)\n", g_ps4_draw_buffering ? "on" : "off (game database may still enable it)");
