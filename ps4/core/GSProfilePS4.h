@@ -37,6 +37,8 @@ namespace PS4GSProfile
 		FrameCleanup,   // CommandBufferCompleted: the finished frame's deferred frees and queries (every call)
 		FlipWait,       // BeginPresent: waiting for the previous frame's flip (its GPU work) to be out (every call)
 		StreamWait,     // VKStreamBuffer: waiting for the GPU to free stream buffer space (every call)
+		FlipPoll,       // PS4CompleteDeferredFlip's non-blocking path once the fence reads as done (every call)
+		BlankFlip,      // RenderBlankFrame: waiting for the previous frame's flip (every call)
 		Count
 	};
 	enum GIFKind
@@ -64,6 +66,9 @@ namespace PS4GSProfile
 		u32 random = 0x47494635;
 	};
 	inline Counter counters[Count];
+	// (AI-assisted) PS4CompleteDeferredFlip's non-blocking fence checks, by result (GS thread).
+	inline u64 flip_poll_success = 0, flip_poll_timeout = 0, flip_poll_not_ready = 0, flip_poll_other = 0;
+	inline int flip_poll_last_other = 0;
 	inline GIFCounter gif_counters[GIFCount];
 	inline bool enabled = false; // Set before opening GS; thereafter GS is sole owner.
 	class Scope

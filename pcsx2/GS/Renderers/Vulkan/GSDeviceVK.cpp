@@ -2603,13 +2603,37 @@ bool GSDeviceVK::PS4CompleteDeferredFlip(u64 timeout_ns)
 		pxAssert(resources.fence_counter == m_ps4_flip_fence_counter);
 		if (timeout_ns != UINT64_MAX && !m_last_submit_failed)
 		{
-			const VkResult status = (timeout_ns == 0) ? vkGetFenceStatus(m_device, resources.fence) :
-			                                            vkWaitForFences(m_device, 1, &resources.fence, VK_TRUE, timeout_ns);
-			if (status == VK_NOT_READY || status == VK_TIMEOUT)
+			// (AI-assisted) PKG-90: a check never blocks. PKG-89 stopped skipped frames waiting for the flip, and
+			// the GS thread then waited the whole GPU frame (~3.2 ms, 25 a second in Bee Movie) outside BeginPresent,
+			// right after the submit: a draw's poll (vkGetFenceStatus) let a fence still in flight through to the
+			// blocking wait below. Now a zero-timeout wait, and only VK_SUCCESS goes on; anything else is "not yet"
+			// (an error is reported by the blocking wait of the next shown frame). Results counted for diagnostics;
+			// flip_poll times the check and the bookkeeping: it should take no time.
+			PS4_GS_SCOPE(FlipPoll);
+			const VkResult status = vkWaitForFences(m_device, 1, &resources.fence, VK_TRUE, timeout_ns);
+			if (PS4GSProfile::enabled)
+			{
+				if (status == VK_SUCCESS)
+					PS4GSProfile::flip_poll_success++;
+				else if (status == VK_TIMEOUT)
+					PS4GSProfile::flip_poll_timeout++;
+				else if (status == VK_NOT_READY)
+					PS4GSProfile::flip_poll_not_ready++;
+				else
+				{
+					PS4GSProfile::flip_poll_other++;
+					PS4GSProfile::flip_poll_last_other = static_cast<int>(status);
+				}
+			}
+			if (status != VK_SUCCESS)
 				return false;
+			WaitForFenceCounter(m_ps4_flip_fence_counter);
 		}
-		// Signaled (or an error, which the blocking wait reports): run the normal completion bookkeeping.
-		WaitForFenceCounter(m_ps4_flip_fence_counter);
+		else
+		{
+			// Signaled (or an error, which the blocking wait reports): run the normal completion bookkeeping.
+			WaitForFenceCounter(m_ps4_flip_fence_counter);
+		}
 	}
 
 	m_ps4_flip_deferred = false;
@@ -6617,7 +6641,10 @@ void GSDeviceVK::RenderImGui()
 void GSDeviceVK::RenderBlankFrame()
 {
 #if defined(PCSX2_PS4)
-	PS4CompleteDeferredFlip(UINT64_MAX);
+	{
+		PS4_GS_SCOPE(BlankFlip); // (AI-assisted) diagnostics
+		PS4CompleteDeferredFlip(UINT64_MAX);
+	}
 #endif
 	VkResult res = m_swap_chain->AcquireNextImage();
 	if (res != VK_SUCCESS)
