@@ -1307,8 +1307,19 @@ static void VMHostUpdateController(const OrbisPadData& data)
 		pad->SetRawAnalogs(
 			{MapStickAxis(data.leftStick.x), MapStickAxis(data.leftStick.y)},
 			{MapStickAxis(data.rightStick.x), MapStickAxis(data.rightStick.y)});
-		Pad::SetControllerState(0, PadDualshock2::Inputs::PAD_L2, data.analogButtons.l2 / 255.0f);
-		Pad::SetControllerState(0, PadDualshock2::Inputs::PAD_R2, data.analogButtons.r2 / 255.0f);
+		// (AI-assisted) Triggers: the DS4 rests at 1 or so after a release (PKG-97's log: "L2=1"), and the emulated
+		// DS2 counts any pressure above 0 as held, so L2 never let go and the next press was missed. Pressed now
+		// follows the DS4's own L2/R2 bit (or a clear pull), and a light pull already gives a good pressure: the
+		// DS4 trigger travels much further than the DS2 button.
+		const auto trigger = [](u8 analog, bool bit) {
+			if (!bit && analog < 32)
+				return 0.0f;
+			return std::clamp(static_cast<float>(std::max<u8>(analog, 32)) / 160.0f, 0.2f, 1.0f);
+		};
+		Pad::SetControllerState(0, PadDualshock2::Inputs::PAD_L2,
+			trigger(data.analogButtons.l2, (data.buttons & ORBIS_PAD_BUTTON_L2) != 0));
+		Pad::SetControllerState(0, PadDualshock2::Inputs::PAD_R2,
+			trigger(data.analogButtons.r2, (data.buttons & ORBIS_PAD_BUTTON_R2) != 0));
 	}
 }
 
