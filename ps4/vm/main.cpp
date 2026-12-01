@@ -734,8 +734,8 @@ namespace UsbLog
 		}
 		const bool complete = written == text.size();
 		const bool synced = fsync(fd) == 0;
-		close(fd);
-		if (!complete || !synced || rename(temporary.c_str(), target.c_str()) != 0)
+		const bool closed = close(fd) == 0;
+		if (!complete || !synced || !closed || rename(temporary.c_str(), target.c_str()) != 0)
 		{
 			unlink(temporary.c_str());
 			return false;
@@ -791,7 +791,7 @@ namespace UsbLog
 		}
 		ok = fsync(out) == 0 && ok;
 		close(in);
-		close(out);
+		ok = close(out) == 0 && ok;
 		if (ok && rename(temporary.c_str(), target.c_str()) == 0)
 			return true;
 		unlink(temporary.c_str());
@@ -2865,6 +2865,7 @@ static void* RunVM(void*)
 		// path, since Initialize may already have shut down the shared GS device.
 		s_return_to_main_menu.store(true, std::memory_order_release);
 	}
+	DiscReadLog::Flush();
 	VMManager::Internal::CPUThreadShutdown();
 	ProbeLog("VM lifecycle finished\n");
 	return nullptr;

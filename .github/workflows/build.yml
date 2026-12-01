@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, claude/guardado-trucos-20261127]
     paths-ignore:
       - 'MD/**'
       - '**/*.md'
