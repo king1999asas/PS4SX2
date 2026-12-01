@@ -450,7 +450,8 @@ namespace PS4GameMenu
 		{
 			return std::min<size_t>(std::strtoul(path.c_str() + std::strlen(SettingPrefix), nullptr, 10), SettingCount - 1);
 		}
-		unsigned GetSetting(size_t id)
+		template <typename ReadMarker>
+		unsigned GetSetting(size_t id, const ReadMarker& marked)
 		{
 			switch (id)
 			{
@@ -459,65 +460,66 @@ namespace PS4GameMenu
 					{
 						bool match = true;
 						for (size_t i = 0; i < ProfileSettingCount && match; ++i)
-							match = GetSetting(ProfileSettings[i]) == ProfileValues[profile][i];
+							match = GetSetting(ProfileSettings[i], marked) == ProfileValues[profile][i];
 						if (match)
 							return profile;
 					}
 					return 3;
 				case 1:
-					return Marker("vm-ee-cycle-normal") ? 0u : Marker("vm-ee-cycle-minimum") ? 3u :
-					       Marker("vm-ee-cycle-underclock") ? 2u : 1u;
+					return marked("vm-ee-cycle-normal") ? 0u : marked("vm-ee-cycle-minimum") ? 3u :
+					       marked("vm-ee-cycle-underclock") ? 2u : 1u;
 				case 2:
-					return Marker("vm-ee-cycle-skip3") ? 3u : Marker("vm-ee-cycle-skip2") ? 2u :
-					       Marker("vm-ee-cycle-skip") ? 1u : 0u;
-				case 3: return Marker("vm-fast-cdvd") && !Marker("vm-no-fast-cdvd") ? 1u : 0u;
-				case 4: return Marker("vm-skip-smc") ? 1u : 0u;
-				case 5: return Marker("vm-gpu-readback-off") ? 2u : Marker("vm-gpu-readback-unsync") ? 1u : 0u;
-				case 6: return Marker("vm-blend-minimum") ? 1u : 0u;
-				case 7: return Marker("vm-no-fast-boot") ? 1u : 0u;
-				case 8: return Marker("vm-no-audio") ? 1u : 0u;
-				case 9: return Marker("vm-fast-math") ? 1u : 0u;
-				case 10: return Marker("vm-no-thread-priority") ? 1u : 0u;
-				default: return Marker("vm-ee-hotspots") ? 1u : 0u;
+					return marked("vm-ee-cycle-skip3") ? 3u : marked("vm-ee-cycle-skip2") ? 2u :
+					       marked("vm-ee-cycle-skip") ? 1u : 0u;
+				case 3: return marked("vm-fast-cdvd") && !marked("vm-no-fast-cdvd") ? 1u : 0u;
+				case 4: return marked("vm-skip-smc") ? 1u : 0u;
+				case 5: return marked("vm-gpu-readback-off") ? 2u : marked("vm-gpu-readback-unsync") ? 1u : 0u;
+				case 6: return marked("vm-blend-minimum") ? 1u : 0u;
+				case 7: return marked("vm-no-fast-boot") ? 1u : 0u;
+				case 8: return marked("vm-no-audio") ? 1u : 0u;
+				case 9: return marked("vm-fast-math") ? 1u : 0u;
+				case 10: return marked("vm-no-thread-priority") ? 1u : 0u;
+				default: return marked("vm-ee-hotspots") ? 1u : 0u;
 			}
 		}
-		void SetSetting(size_t id, unsigned value)
+		template <typename WriteMarker>
+		void SetSetting(size_t id, unsigned value, const WriteMarker& set)
 		{
 			switch (id)
 			{
 				case 0:
 					for (size_t i = 0; i < ProfileSettingCount; ++i)
-						SetSetting(ProfileSettings[i], ProfileValues[std::min(value, 2u)][i]);
+						SetSetting(ProfileSettings[i], ProfileValues[std::min(value, 2u)][i], set);
 					break;
 				case 1:
-					SetMarker("vm-ee-cycle-mild", false);
-					SetMarker("vm-ee-cycle-normal", value == 0);
-					SetMarker("vm-ee-cycle-underclock", value == 2);
-					SetMarker("vm-ee-cycle-minimum", value == 3);
+					set("vm-ee-cycle-mild", false);
+					set("vm-ee-cycle-normal", value == 0);
+					set("vm-ee-cycle-underclock", value == 2);
+					set("vm-ee-cycle-minimum", value == 3);
 					break;
 				case 2:
-					SetMarker("vm-ee-cycle-skip", value == 1);
-					SetMarker("vm-ee-cycle-skip2", value == 2);
-					SetMarker("vm-ee-cycle-skip3", value == 3);
+					set("vm-ee-cycle-skip", value == 1);
+					set("vm-ee-cycle-skip2", value == 2);
+					set("vm-ee-cycle-skip3", value == 3);
 					break;
 				case 3:
-					SetMarker("vm-no-fast-cdvd", false);
-					SetMarker("vm-fast-cdvd", value == 1);
+					set("vm-no-fast-cdvd", false);
+					set("vm-fast-cdvd", value == 1);
 					break;
-				case 4: SetMarker("vm-skip-smc", value == 1); break;
+				case 4: set("vm-skip-smc", value == 1); break;
 				case 5:
-					SetMarker("vm-gpu-readback-unsync", value == 1);
-					SetMarker("vm-gpu-readback-off", value == 2);
+					set("vm-gpu-readback-unsync", value == 1);
+					set("vm-gpu-readback-off", value == 2);
 					break;
-				case 6: SetMarker("vm-blend-minimum", value == 1); break;
-				case 7: SetMarker("vm-no-fast-boot", value == 1); break;
-				case 8: SetMarker("vm-no-audio", value == 1); break;
-				case 9: SetMarker("vm-fast-math", value == 1); break;
-				case 10: SetMarker("vm-no-thread-priority", value == 1); break;
+				case 6: set("vm-blend-minimum", value == 1); break;
+				case 7: set("vm-no-fast-boot", value == 1); break;
+				case 8: set("vm-no-audio", value == 1); break;
+				case 9: set("vm-fast-math", value == 1); break;
+				case 10: set("vm-no-thread-priority", value == 1); break;
 				default:
-					SetMarker("vm-ee-hotspots", value == 1);
-					SetMarker("vm-profile-perf", value == 1);
-					SetMarker("vm-profile-ee", value == 1);
+					set("vm-ee-hotspots", value == 1);
+					set("vm-profile-perf", value == 1);
+					set("vm-profile-ee", value == 1);
 					break;
 			}
 		}
@@ -539,25 +541,41 @@ namespace PS4GameMenu
 		{
 			return std::string(GameSettingsDirectory) + "/" + serial + ".txt";
 		}
-		void SaveGameProfile(const std::string& serial)
+		std::vector<std::string> CurrentMarkers()
 		{
-			if (serial.empty())
+			std::vector<std::string> enabled;
+			for (const char* marker : GameMarkers)
+				if (Marker(marker))
+					enabled.emplace_back(marker);
+			return enabled;
+		}
+		// Older installs may have a game's active markers left over from launch.
+		// Seed new profiles once, before a game can replace those markers.
+		constexpr const char* DefaultProfilePath = "/data/PS4SX2/game-settings/default.markers";
+		void InitializeDefaultProfile()
+		{
+			if (access(DefaultProfilePath, F_OK) == 0)
 				return;
 			mkdir(GameSettingsDirectory, 0777);
-			if (FILE* file = std::fopen(GameProfilePath(serial).c_str(), "wb"))
-			{
-				for (const char* marker : GameMarkers)
-					if (Marker(marker))
-						std::fprintf(file, "%s\n", marker);
-				std::fclose(file);
-			}
+			const auto previous = LoadPathList(CurrentGameFile);
+			SavePathList(DefaultProfilePath, previous.empty() ? CurrentMarkers() : std::vector<std::string>{});
 		}
-		bool LoadGameProfile(const std::string& serial)
+		bool SaveGameProfile(const std::string& serial, const std::vector<std::string>& enabled)
 		{
-			FILE* file = serial.empty() ? nullptr : std::fopen(GameProfilePath(serial).c_str(), "rb");
+			mkdir(GameSettingsDirectory, 0777);
+			return SavePathList(GameProfilePath(serial).c_str(), enabled);
+		}
+		bool ReadGameProfile(const std::string& serial, std::vector<std::string>& enabled)
+		{
+			FILE* file = std::fopen(GameProfilePath(serial).c_str(), "rb");
 			if (!file)
-				return false;
-			std::vector<std::string> enabled;
+			{
+				if (errno != ENOENT)
+					return false;
+				enabled = LoadPathList(DefaultProfilePath);
+				return true;
+			}
+			enabled.clear();
 			char line[128];
 			while (std::fgets(line, sizeof(line), file))
 			{
@@ -567,31 +585,45 @@ namespace PS4GameMenu
 				if (!value.empty())
 					enabled.push_back(value);
 			}
+			const bool success = !std::ferror(file);
 			std::fclose(file);
-			SetMarker("vm-ee-cycle-mild", false);
-			SetMarker("vm-no-fast-cdvd", false);
-			for (const char* marker : GameMarkers)
-				SetMarker(marker, std::find(enabled.begin(), enabled.end(), marker) != enabled.end());
-			return true;
+			return success;
 		}
-		CurrentGame LoadCurrentGame()
+		struct SettingsEditor
 		{
 			CurrentGame game;
-			if (FILE* file = std::fopen(CurrentGameFile, "rb"))
+			std::vector<std::string> enabled;
+			Item disc;
+
+			unsigned Value(size_t id) const
 			{
-				char line[256];
-				for (std::string* field : {&game.serial, &game.name})
-				{
-					if (!std::fgets(line, sizeof(line), file))
-						break;
-					*field = line;
-					while (!field->empty() && (field->back() == '\n' || field->back() == '\r'))
-						field->pop_back();
-				}
-				std::fclose(file);
+				if (IsGlobalSetting(id))
+					return GetSetting(id, Marker);
+				return GetSetting(id, [&](const char* key) { return ContainsPath(enabled, key); });
 			}
-			return game;
-		}
+			bool Change(size_t id, unsigned value)
+			{
+				if (IsGlobalSetting(id))
+				{
+					SetSetting(id, value, SetMarker);
+					return true;
+				}
+				if (game.serial.empty())
+					return false;
+				auto next = enabled;
+				SetSetting(id, value, [&](const char* key, bool on) {
+					const auto it = std::find(next.begin(), next.end(), key);
+					if (on && it == next.end())
+						next.emplace_back(key);
+					else if (!on)
+						next.erase(std::remove(next.begin(), next.end(), key), next.end());
+				});
+				if (!SaveGameProfile(game.serial, next))
+					return false;
+				enabled = std::move(next);
+				return true;
+			}
+		};
 		void SaveCurrentGame(const std::string& serial, const std::string& name)
 		{
 			mkdir(GameSettingsDirectory, 0777);
@@ -609,12 +641,15 @@ namespace PS4GameMenu
 				SaveCurrentGame({}, {});
 				return;
 			}
-			if (LoadGameProfile(serial))
-				ProbeLog("Game menu: per-game settings loaded for %s\n", serial.c_str());
-			else
+			std::vector<std::string> enabled;
+			if (ReadGameProfile(serial, enabled))
 			{
-				SaveGameProfile(serial);
-				ProbeLog("Game menu: per-game settings created for %s from current settings\n", serial.c_str());
+				if (access(GameProfilePath(serial).c_str(), F_OK) != 0)
+					SaveGameProfile(serial, enabled);
+				SetMarker("vm-ee-cycle-mild", false);
+				SetMarker("vm-no-fast-cdvd", false);
+				for (const char* marker : GameMarkers)
+					SetMarker(marker, ContainsPath(enabled, marker));
 			}
 			SaveCurrentGame(serial, name);
 		}
@@ -1055,7 +1090,7 @@ namespace PS4GameMenu
 		}
 
 		std::vector<Item> BuildView(const std::vector<Item>& library, LibraryView view,
-			const std::vector<std::string>& favorites, const std::vector<std::string>& recent)
+			const std::vector<std::string>& favorites, const std::vector<std::string>& recent, const SettingsEditor& editor)
 		{
 			std::vector<Item> items;
 			if (view == LibraryView::Disc)
@@ -1064,11 +1099,20 @@ namespace PS4GameMenu
 			}
 			else if (view == LibraryView::Settings)
 			{
-				const CurrentGame game = LoadCurrentGame();
-				for (size_t id = 0; id < SettingCount; ++id)
+				const auto& game = editor.game;
+				if (game.serial.empty())
+				{
+					for (const Item& item : library)
+						if (item.platform == GamePlatform::PS2 && !item.serial.empty())
+							items.push_back(item);
+					if (!editor.disc.serial.empty())
+						items.push_back(editor.disc);
+				}
+				for (size_t id = game.serial.empty() ? FirstGlobalSetting : 0;
+					id < (game.serial.empty() ? SettingCount : FirstGlobalSetting); ++id)
 				{
 					Item item{LauncherSettings[id].name, std::string(SettingPrefix) + std::to_string(id), {}, false};
-					item.detail = LauncherSettings[id].values[std::min(GetSetting(id), id == 0 ? 3u : LauncherSettings[id].count - 1)];
+					item.detail = LauncherSettings[id].values[std::min(editor.Value(id), id == 0 ? 3u : LauncherSettings[id].count - 1)];
 					item.name = std::string(LauncherSettings[id].name) + ": " + item.detail;
 					if (IsGlobalSetting(id))
 						item.name += "  ·  todos los juegos";
@@ -1383,6 +1427,7 @@ namespace PS4GameMenu
 		sceSystemServiceHideSplashScreen();
 		PlayStartupSequence();
 		MigrateSettings();
+		InitializeDefaultProfile();
 		InstallBundledPatches();
 		// (AI-assisted) Query the public release endpoint asynchronously. The
 		// launcher remains usable while DNS/HTTPS is in progress.
@@ -1391,7 +1436,8 @@ namespace PS4GameMenu
 		auto favorites = LoadPathList(FavoritesFile);
 		auto recent = LoadPathList(RecentFile);
 		LibraryView view = LibraryView::Library;
-		auto items = BuildView(library, view, favorites, recent);
+		SettingsEditor editor;
+		auto items = BuildView(library, view, favorites, recent, editor);
 		Publish(items, view);
 		size_t selected = 0;
 		OrbisPadData initial{};
@@ -1427,6 +1473,7 @@ namespace PS4GameMenu
 		};
 		const auto probe_disc = [&](bool boot) {
 			if (disc_probe.active) return;
+			editor.disc = {};
 			boot_disc_when_ready = boot;
 			const bool started = disc_probe.Start();
 			items = {{started ? "Checking physical DVD..." : "Disc detection failed", {}, {}, false}};
@@ -1438,7 +1485,8 @@ namespace PS4GameMenu
 		const auto set_view = [&](LibraryView next) {
 			boot_disc_when_ready = false;
 			view = next;
-			items = BuildView(library, view, favorites, recent);
+			editor.game = {};
+			items = BuildView(library, view, favorites, recent, editor);
 			selected = 0;
 			Publish(items, view);
 			status.clear();
@@ -1489,7 +1537,7 @@ namespace PS4GameMenu
 		};
 		const auto close_cheats = [&]() {
 			view = cheat_return_view;
-			items = BuildView(library, view, favorites, recent);
+			items = BuildView(library, view, favorites, recent, editor);
 			selected = std::min(cheat_return_selected, items.empty() ? size_t{0} : items.size() - 1);
 			Publish(items, view);
 			status.clear();
@@ -1519,8 +1567,11 @@ namespace PS4GameMenu
 					if (item.serial == library_cover.Serial() && !item.cover)
 						item.cover = LoadCover(item.name + ".iso");
 				}
-				items = BuildView(library, view, favorites, recent);
-				Publish(items, view);
+				if (view != LibraryView::Disc && view != LibraryView::Cheats)
+				{
+					items = BuildView(library, view, favorites, recent, editor);
+					Publish(items, view);
+				}
 				pump_library_cover();
 			}
 			if (disc_cover.Collect() && view == LibraryView::Disc && !disc_probe.active && disc_probe.reader &&
@@ -1548,7 +1599,8 @@ namespace PS4GameMenu
 						cover = LoadCover(title + ".iso");
 					if (!cover && !boot_disc_when_ready && !disc_cover.Active())
 						disc_cover.Start(disc.serial);
-					items = {{title, PS4Disc::DevicePath, std::move(cover), false}};
+					editor.disc = {title, PS4Disc::DevicePath, std::move(cover), false, disc.serial, GamePlatform::PS2};
+					items = {editor.disc};
 					status = disc.serial + (disc.dual_type ? " | Dual-layer DVD | Press X to start." : " | DVD | Press X to start.");
 					if (boot_disc_when_ready)
 					{
@@ -1618,6 +1670,11 @@ namespace PS4GameMenu
 				Threading::Sleep(16);
 				continue;
 			}
+			if ((pressed & ORBIS_PAD_BUTTON_CIRCLE) && view == LibraryView::Settings && !editor.game.serial.empty())
+			{
+				set_view(LibraryView::Settings);
+				continue;
+			}
 			if ((pressed & ORBIS_PAD_BUTTON_CIRCLE) && view == LibraryView::Cheats)
 			{
 				close_cheats();
@@ -1660,7 +1717,7 @@ namespace PS4GameMenu
 				const std::string old_path = items[selected].path;
 				library = Scan();
 				library_cover_index = 0;
-				items = BuildView(library, view, favorites, recent);
+				items = BuildView(library, view, favorites, recent, editor);
 				pump_library_cover();
 				const auto old_item = std::find_if(items.begin(), items.end(), [&](const Item& item) { return item.path == old_path; });
 				selected = old_item == items.end() ? 0 : static_cast<size_t>(old_item - items.begin());
@@ -1730,7 +1787,7 @@ namespace PS4GameMenu
 			{
 				const std::string selected_path = items[selected].path;
 				if (!selected_path.empty() && selected_path != BiosEntryPath && !IsSettingPath(selected_path) &&
-					view != LibraryView::Cheats)
+					view != LibraryView::Cheats && view != LibraryView::Settings)
 				{
 					const auto found = std::find(favorites.begin(), favorites.end(), selected_path);
 					const bool removing = found != favorites.end();
@@ -1741,7 +1798,7 @@ namespace PS4GameMenu
 					status = SavePathList(FavoritesFile, favorites) ?
 					             (removing ? "Removed from favorites." : "Added to favorites.") :
 					             "Could not save favorites.";
-					items = BuildView(library, view, favorites, recent);
+					items = BuildView(library, view, favorites, recent, editor);
 					const auto same_item = std::find_if(items.begin(), items.end(), [&](const Item& item) { return item.path == selected_path; });
 					selected = same_item == items.end() ? std::min(selected, items.size() - 1) : static_cast<size_t>(same_item - items.begin());
 					Publish(items, view);
@@ -1790,14 +1847,33 @@ namespace PS4GameMenu
 					Threading::Sleep(16);
 					continue;
 				}
+				if (view == LibraryView::Settings && !items[selected].serial.empty())
+				{
+					const Item& item = items[selected];
+					if (ReadGameProfile(item.serial, editor.enabled))
+					{
+						editor.game = {item.serial, item.name};
+						items = BuildView(library, view, favorites, recent, editor);
+						selected = 0;
+						Publish(items, view);
+						status.clear();
+					}
+					else
+						status = "No se pudo leer el perfil de " + item.name;
+					Present(selected, status, connected, false, false, false);
+					continue;
+				}
 				if (view == LibraryView::Settings && IsSettingPath(items[selected].path))
 				{
 					const size_t id = SettingIndex(items[selected].path);
-					const unsigned value = (GetSetting(id) + 1) % LauncherSettings[id].count;
-					SetSetting(id, value);
-					const CurrentGame game = LoadCurrentGame();
-					if (!IsGlobalSetting(id) && !game.serial.empty())
-						SaveGameProfile(game.serial);
+					const unsigned value = (editor.Value(id) + 1) % LauncherSettings[id].count;
+					const CurrentGame& game = editor.game;
+					if (!editor.Change(id, value))
+					{
+						status = "No se pudieron guardar los ajustes de " + game.name;
+						Present(selected, status, connected, false, false, false);
+						continue;
+					}
 					status = std::string(LauncherSettings[id].name) + ": " + LauncherSettings[id].values[value] +
 					         (id == FirstGlobalSetting ? ". Se aplica al volver a abrir PS4SX2." :
 					          IsGlobalSetting(id) ? ". Se aplica al iniciar el próximo juego (todos los juegos)." :
@@ -1806,7 +1882,7 @@ namespace PS4GameMenu
 					if (id == 0)
 						status += " Los demás ajustes se han actualizado.";
 					ProbeLog("Game menu: setting %s -> %s\n", LauncherSettings[id].name, LauncherSettings[id].values[value]);
-					items = BuildView(library, view, favorites, recent);
+					items = BuildView(library, view, favorites, recent, editor);
 					Publish(items, view);
 					Present(selected, status, connected, false, false, false);
 					Threading::Sleep(16);
@@ -2313,9 +2389,11 @@ namespace PS4GameMenu
 		}
 		if (!s_status.empty())
 			text(346, 936, 17, accent, fit(s_status, 17, 1496).c_str());
+		const bool settings_view = s_library_view == LibraryView::Settings;
+		const bool editing_game = settings_view && IsSettingPath(current.path) && !IsGlobalSetting(SettingIndex(current.path));
 		const bool cheats_view = s_library_view == LibraryView::Cheats;
 		image("controle_x", 346, 1001, 30, 30);
-		text(384, 1023, 16, white, cheats_view ? "Cambiar" : "Start");
+		text(384, 1023, 16, white, cheats_view || (settings_view && IsSettingPath(current.path)) ? "Cambiar" : settings_view ? "Ajustar juego" : "Start");
 		if (cheats_view)
 		{
 			image("controle_triangulo", 500, 1001, 30, 30);
@@ -2323,7 +2401,7 @@ namespace PS4GameMenu
 			image("controle_bola", 760, 1001, 30, 30);
 			text(798, 1023, 16, white, "Volver");
 		}
-		else if (!disc_view)
+		else if (!disc_view && !settings_view)
 		{
 			image("controle_quadrado", 500, 1001, 30, 30);
 			text(538, 1023, 16, current.path.empty() || current.path == BiosEntryPath || IsSettingPath(current.path) ? muted : white,
@@ -2337,7 +2415,7 @@ namespace PS4GameMenu
 			image("controle_triangulo", refresh_x, 1001, 30, 30);
 			text(refresh_x + 38, 1023, 16, white, disc_view ? "Refresh disc" : "Refresh library");
 			image("controle_bola", exit_x, 1001, 30, 30);
-			text(exit_x + 38, 1023, 16, muted, "Exit");
+			text(exit_x + 38, 1023, 16, muted, editing_game ? "Volver" : "Exit");
 		}
 		if (!cheats_view && !disc_view && s_library_view != LibraryView::Settings)
 		{
