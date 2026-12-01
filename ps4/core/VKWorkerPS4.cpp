@@ -71,11 +71,10 @@ namespace PS4VKWorker
 		Threading::KernelSemaphore* s_wake = nullptr;
 		bool s_started = false;
 		bool s_failed = false;
-		bool s_active = false; // producer thread only; changes only at vkQueueSubmit, after a drain
-		bool s_have_producer = false;
-		__attribute__((tls_model("initial-exec"))) thread_local bool t_producer = false;
+		std::atomic<bool> s_active{false};
+		pthread_t s_recording_thread{}; // installed together with the device function table
 
-		// Statistics: one writer each, read (deltas) by the heartbeat.
+		// Drain and submit counters can have multiple writers; the heartbeat reads their deltas.
 		std::atomic<uint64_t> st_cmds{0}, st_bytes{0}, st_drains{0}, st_drain_ticks{0}, st_full_ticks{0},
 			st_fallbacks{0}, st_submits_active{0};
 		std::atomic<uint64_t> st_busy_ticks{0}, st_sleeps{0};
@@ -83,7 +82,7 @@ namespace PS4VKWorker
 		{
 			uint64_t cmds, bytes, drains, drain_ticks, full_ticks, fallbacks, submits, busy, sleeps;
 		} s_seen = {};
-		bool s_ever_active = false;
+		std::atomic<bool> s_ever_active{false};
 
 		inline void Bump(std::atomic<uint64_t>& counter, uint64_t value)
 		{
@@ -92,7 +91,8 @@ namespace PS4VKWorker
 
 		constexpr size_t Align16(size_t v) { return (v + 15) & ~size_t(15); }
 
-		inline bool Deferring() { return s_active && t_producer; }
+		inline bool RecordingThread() { return pthread_equal(pthread_self(), s_recording_thread); }
+		inline bool Deferring() { return s_active.load(std::memory_order_relaxed) && RecordingThread(); }
 
 		void WakeWorker()
 		{
@@ -193,14 +193,14 @@ namespace PS4VKWorker
 		void Drain()
 		{
 			const uint64_t target = s_write.load(std::memory_order_acquire);
-			if (s_read.load(std::memory_order_acquire) == target)
+			if (s_read.load(std::memory_order_acquire) >= target)
 				return;
 			const uint64_t t0 = __rdtsc();
 			WakeWorker();
-			while (s_read.load(std::memory_order_acquire) != target)
+			while (s_read.load(std::memory_order_acquire) < target)
 				_mm_pause();
-			Bump(st_drains, 1);
-			Bump(st_drain_ticks, __rdtsc() - t0);
+			st_drains.fetch_add(1, std::memory_order_relaxed);
+			st_drain_ticks.fetch_add(__rdtsc() - t0, std::memory_order_relaxed);
 		}
 
 		// A call the ring can't copy (unexpected pNext chains): the worker catches up and it runs here.
@@ -916,16 +916,14 @@ namespace PS4VKWorker
 			if (s_active)
 			{
 				Drain();
-				Bump(st_submits_active, 1);
+				st_submits_active.fetch_add(1, std::memory_order_relaxed);
 			}
 			const bool want = requested.load(std::memory_order_relaxed);
 			// Only the thread that records (the GS thread) switches the mode.
-			if (want != s_active && (!s_have_producer || t_producer))
+			if (want != s_active && RecordingThread())
 			{
 				if (want && StartWorker())
 				{
-					t_producer = true;
-					s_have_producer = true;
 					s_active = true;
 					s_ever_active = true;
 					ProbeLog("GS Vulkan worker: on (Dibujo en paralelo)\n");
@@ -1010,6 +1008,7 @@ namespace PS4VKWorker
 			Drain();
 			s_active = false;
 		}
+		s_recording_thread = pthread_self();
 		unsigned wrapped = 0;
 #define PS4VK_WRAP(name) \
 	if (name && name != &T_##name) \
