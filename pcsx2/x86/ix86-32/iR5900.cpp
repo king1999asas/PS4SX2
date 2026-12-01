@@ -3387,14 +3387,15 @@ StartRecomp:
 	// is a nop or the pointer step. Every other shape keeps the normal code.
 	const u32 fill_words = (s_nEndBlock - startpc) / 4;
 	if (g_ps4_bytefill_fusion && !s_ps4_bytecopy_loop && s_branchTo == startpc && s_nEndBlock > startpc &&
-		fill_words >= 4 && fill_words <= 12)
+		fill_words >= 4 && fill_words <= 12 &&
+		// The overlap check assumes that the delay slot shares the code page.
+		(startpc >> vtlb_private::VTLB_PAGE_BITS) == ((s_nEndBlock - 1) >> vtlb_private::VTLB_PAGE_BITS))
 	{
 		const auto opcode = [](u32 instruction) { return instruction >> 26; };
 		const auto rs = [](u32 instruction) { return (instruction >> 21) & 31; };
 		const auto rt = [](u32 instruction) { return (instruction >> 16) & 31; };
 		const auto imm = [](u32 instruction) { return static_cast<s16>(instruction & 0xffff); };
 		const u32 branch = memRead32(s_nEndBlock - 8);
-		const u32 delay = memRead32(s_nEndBlock - 4);
 		const bool branch_back = opcode(branch) == 5 &&
 		                         (s_nEndBlock - 8) + 4 + static_cast<s32>(imm(branch)) * 4 == startpc;
 		u32 value_reg = 0, count_reg = rs(branch), destination_reg = 0, limit_reg = rt(branch);
@@ -3423,7 +3424,6 @@ StartRecomp:
 			else
 				shape_ok = false;
 		}
-		(void)delay;
 		const bool registers_ok = value_reg != 0 && count_reg != 0 && destination_reg != 0 && limit_reg != 0 &&
 		                          value_reg != count_reg && value_reg != destination_reg && value_reg != limit_reg &&
 		                          count_reg != destination_reg && count_reg != limit_reg && destination_reg != limit_reg;

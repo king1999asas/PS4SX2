@@ -1688,6 +1688,7 @@ static void* RunVM(void*)
 		// path, since Initialize may already have shut down the shared GS device.
 		s_return_to_main_menu.store(true, std::memory_order_release);
 	}
+	DiscReadLog::Flush();
 	VMManager::Internal::CPUThreadShutdown();
 	ProbeLog("VM lifecycle finished\n");
 	return nullptr;
