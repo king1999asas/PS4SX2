@@ -484,6 +484,25 @@ namespace UsbLog
 		}
 	}
 
+	static bool WriteAll(int fd, const char* data, size_t size)
+	{
+		while (size > 0)
+		{
+			const ssize_t written = write(fd, data, size);
+			if (written < 0 && errno == EINTR)
+				continue;
+			if (written <= 0)
+			{
+				if (written == 0)
+					errno = EIO;
+				return false;
+			}
+			data += written;
+			size -= static_cast<size_t>(written);
+		}
+		return true;
+	}
+
 	// Summary of the last sessions (and of the current one, if given), then the
 	// full log. Caller holds s_copy_mutex. Returns 1 on success, or <0 on failure.
 	static int CopyNow(const std::string& current_entry, std::string& why)
@@ -498,7 +517,8 @@ namespace UsbLog
 			return -2;
 		}
 		const std::string target = dir + "/" + FileName;
-		const int out = open(target.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+		const std::string temporary = target + ".tmp";
+		const int out = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
 		if (out < 0)
 		{
 			why = " " + target + " errno=" + std::to_string(errno);
@@ -513,26 +533,41 @@ namespace UsbLog
 			header += current_entry + SessionSummary::Separator;
 		header += "\nREGISTRO COMPLETO DE LA PARTIDA MÁS RECIENTE\n";
 		header += SessionSummary::Separator;
-		int result = write(out, header.data(), header.size()) == static_cast<ssize_t>(header.size()) ? 1 : -4;
-		ssize_t n;
-		while (result > 0 && (n = read(in, s_buffer, sizeof(s_buffer))) > 0)
+		int error = WriteAll(out, header.data(), header.size()) ? 0 : errno;
+		while (!error)
 		{
-			if (write(out, s_buffer, static_cast<size_t>(n)) != n)
-				result = -4;
+			const ssize_t n = read(in, s_buffer, sizeof(s_buffer));
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+			{
+				if (n < 0)
+					error = errno;
+				break;
+			}
+			if (!WriteAll(out, s_buffer, static_cast<size_t>(n)))
+				error = errno;
 		}
-		if (result < 0)
-			why = " " + target + " write errno=" + std::to_string(errno);
 		close(in);
-		fsync(out);
-		close(out);
+		if (!error && fsync(out) < 0)
+			error = errno;
+		if (close(out) < 0 && !error)
+			error = errno;
+		if (!error && rename(temporary.c_str(), target.c_str()) < 0)
+			error = errno;
+		if (error)
+		{
+			unlink(temporary.c_str());
+			why = " " + target + " copy errno=" + std::to_string(error);
+			return -4;
+		}
 		if (!s_cleaned)
 		{
 			RemoveOldCopies(dir);
 			s_cleaned = true;
 		}
-		if (result > 0)
-			why = target;
-		return result;
+		why = target;
+		return 1;
 	}
 
 	// Logs the outcome when it changes (first copy, USB plugged or removed).
