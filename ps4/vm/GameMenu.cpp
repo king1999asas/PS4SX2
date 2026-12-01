@@ -1701,7 +1701,7 @@ namespace PS4GameMenu
 				if (!disc_cover.Succeeded())
 					status += " Carátula no disponible. Triángulo para reintentar.";
 			}
-			if (disc_probe.Collect() && view == LibraryView::Disc)
+			if (disc_probe.Collect())
 			{
 				if (disc_probe.reader)
 				{
@@ -1715,6 +1715,17 @@ namespace PS4GameMenu
 					if (!cover && !boot_disc_when_ready && !disc_cover.Active())
 						disc_cover.Start(disc.serial);
 					editor.disc = {title, PS4Disc::DevicePath, std::move(cover), false, disc.serial, GamePlatform::PS2};
+					if (view == LibraryView::Settings && editor.game.serial.empty())
+					{
+						const std::string selected_path = items[selected].path;
+						items = BuildView(library, view, favorites, recent, editor);
+						const auto same = std::find_if(items.begin(), items.end(),
+							[&](const Item& item) { return item.path == selected_path; });
+						selected = same == items.end() ? 0 : static_cast<size_t>(same - items.begin());
+						Publish(items, view);
+					}
+					if (view != LibraryView::Disc)
+						continue;
 					items = {editor.disc};
 					status = disc.serial + (disc.dual_type ? " | Dual-layer DVD | Press X to start." : " | DVD | Press X to start.");
 					if (boot_disc_when_ready)
@@ -1730,6 +1741,8 @@ namespace PS4GameMenu
 				}
 				else
 				{
+					if (view != LibraryView::Disc)
+						continue;
 					items = {{"DVD no disponible", {}, {}, false}};
 					status = disc_probe.error;
 				}
