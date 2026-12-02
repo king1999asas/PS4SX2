@@ -179,7 +179,7 @@ namespace
 
 		// Called with m_read_mutex held. Keep unconsumed input and filter state
 		// across hardware blocks: 512 output frames are not 512 PS1 input frames.
-		bool ReadOutputFrames(u64& input_short, u64& refill_pending, u32& queue_min, u32& queue_max, bool& starved)
+		bool ReadOutputFrames(float* output, u64& input_short, u64& refill_pending, u32& queue_min, u32& queue_max, bool& starved)
 		{
 			starved = false;
 			const auto read_source = [&](float* samples) {
@@ -195,7 +195,7 @@ namespace
 			};
 			if (!m_resampler)
 			{
-				read_source(m_samples);
+				read_source(output);
 				return true;
 			}
 			u32 produced = 0;
@@ -209,7 +209,7 @@ namespace
 				}
 				spx_uint32_t consumed = m_source_frames, written = GRAIN - produced;
 				const int result = speex_resampler_process_interleaved_float(m_resampler,
-					m_source + m_source_offset * 2, &consumed, m_samples + produced * 2, &written);
+					m_source + m_source_offset * 2, &consumed, output + produced * 2, &written);
 				if (result != RESAMPLER_ERR_SUCCESS || (consumed == 0 && written == 0))
 					return Fail("audio resampler process", result ? result : -1, nullptr);
 				m_source_offset += consumed;
@@ -259,8 +259,7 @@ namespace
 			PS4AudioLimiter::State limiter;
 			// /data/PS4SX2/vm-audio-no-declick: dropouts start and stop with a step again.
 			const bool use_declick = access("/data/PS4SX2/vm-audio-no-declick", F_OK) != 0;
-			static PS4AudioDeclick::State declick; // ~4 KB: kept off the thread's stack
-			declick = PS4AudioDeclick::State();
+			PS4AudioDeclick::State declick;
 			static_assert(GRAIN <= PS4AudioDeclick::MaxFrames);
 			u64 refill_pending = 0;
 			u32 queue_min = UINT32_MAX, queue_max = 0;
@@ -268,17 +267,18 @@ namespace
 			float window_peak = 0.0f, window_energy = 0.0f;
 			while (!m_quit.load(std::memory_order_acquire))
 			{
+				float* samples = m_samples[current_buffer];
 				bool starved = true;
 				{
 					std::lock_guard lock(m_read_mutex);
 					if (m_paused)
 					{
-						std::memset(m_samples, 0, sizeof(m_samples));
+						std::memset(samples, 0, sizeof(m_samples[0]));
 						paused_buffers++;
 					}
 					else
 					{
-						if (!ReadOutputFrames(input_short, refill_pending, queue_min, queue_max, starved))
+						if (!ReadOutputFrames(samples, input_short, refill_pending, queue_min, queue_max, starved))
 							return;
 					}
 				}
@@ -287,20 +287,24 @@ namespace
 				// overshoot); the limiter then lowers those blocks instead of clamping each sample.
 				for (u32 i = 0; i < GRAIN * 2; i++)
 				{
-					if (!std::isfinite(m_samples[i]))
+					if (!std::isfinite(samples[i]))
 					{
 						invalid_samples++;
-						m_samples[i] = 0.0f;
+						samples[i] = 0.0f;
 					}
-					clipped_samples += m_samples[i] < -1.0f || m_samples[i] > 1.0f;
+					clipped_samples += samples[i] < -1.0f || samples[i] > 1.0f;
 				}
 				if (use_declick)
-					PS4AudioDeclick::Process(declick, m_samples, GRAIN, starved);
+				{
+					float* previous = m_samples[current_buffer ^ 1];
+					PS4AudioDeclick::Process(declick, samples, previous, GRAIN, starved);
+					samples = previous;
+				}
 				if (use_limiter)
-					PS4AudioLimiter::Process(limiter, m_samples, GRAIN);
+					PS4AudioLimiter::Process(limiter, samples, GRAIN);
 				for (u32 i = 0; i < GRAIN * 2; i++)
 				{
-					float sample = m_samples[i];
+					float sample = samples[i];
 					hard_clipped += sample < -1.0f || sample > 1.0f;
 					sample = std::clamp(sample, -1.0f, 1.0f);
 					// Scaling/clamping before conversion keeps both signed endpoints valid.
@@ -364,7 +368,7 @@ namespace
 		SpeexResamplerState* m_resampler = nullptr;
 		u32 m_source_offset = 0, m_source_frames = 0;
 		alignas(64) float m_source[GRAIN * 2]{};
-		alignas(64) float m_samples[GRAIN * 2]{};
+		alignas(64) float m_samples[2][GRAIN * 2]{};
 		alignas(64) s16 m_pcm[2][GRAIN * 2]{};
 	};
 } // namespace

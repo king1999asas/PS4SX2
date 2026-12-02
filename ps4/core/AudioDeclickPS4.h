@@ -20,28 +20,23 @@ namespace PS4AudioDeclick
 
 	struct State
 	{
-		float held[MaxFrames * 2] = {};
-		float out[MaxFrames * 2] = {}; // scratch, kept here rather than on the audio thread's stack
 		bool held_valid = false;
 		bool held_starved = true; // nothing yet counts as silence, so the first sound fades in
 		bool last_out_silent = true;
 		std::uint64_t fades = 0; // fade-outs plus fade-ins, for the log
 	};
 
-	// `block` holds the block just read (interleaved stereo, `frames` <= MaxFrames) and whether it was
-	// starved. On return it holds the block to output now (the previous one, with its edges softened).
-	inline void Process(State& s, float* block, unsigned frames, bool starved)
+	// The stream alternates two blocks. Inspect the new block and soften the
+	// previous one in place before it goes to the limiter and PCM conversion.
+	inline void Process(State& s, const float* block, float* out, unsigned frames, bool starved)
 	{
 		const unsigned n = frames * 2;
 		// ReadFrames stretches a partial read to fill the output block. Keep those
 		// samples; only fade around an actual gap (including a pause or refill).
 		if (starved)
 			starved = std::none_of(block, block + n, [](float sample) { return sample != 0.0f; });
-		float* const out = s.out;
 		if (!s.held_valid || s.held_starved)
 			std::memset(out, 0, n * sizeof(float));
-		else
-			std::memcpy(out, s.held, n * sizeof(float));
 		const bool out_silent = !s.held_valid || s.held_starved;
 		const unsigned fade = std::min(FadeFrames, frames);
 		if (!out_silent)
@@ -71,9 +66,7 @@ namespace PS4AudioDeclick
 			}
 		}
 		s.last_out_silent = out_silent;
-		std::memcpy(s.held, block, n * sizeof(float));
 		s.held_valid = true;
 		s.held_starved = starved;
-		std::memcpy(block, out, n * sizeof(float));
 	}
 } // namespace PS4AudioDeclick
