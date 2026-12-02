@@ -969,7 +969,7 @@ namespace UsbLog
 		const std::string usb_session = usb_logs + "/sessions/" + archive_dir.substr(slash + 1);
 		if (!EnsureDirectory(usb_session))
 			return false;
-		for (const char* name : {"session-info.txt", "session-summary.txt"})
+		for (const char* name : {"session-info.txt", "session-summary.txt", PS4SessionLogs::CompleteLog})
 		{
 			bool missing = false;
 			if (!CopyFileAtomic(archive_dir + "/" + name, usb_session + "/" + name, missing))
@@ -2248,11 +2248,12 @@ namespace DiscReadLog
 {
 	static bool s_bee_car_sound_audit = false;
 	static bool s_bee_car_mute = false;
+	static bool s_log_short_reads = false;
 	static u32 s_first = 0, s_next = 0, s_sectors = 0;
 
 	static void Flush()
 	{
-		if (s_sectors >= 128)
+		if (s_sectors >= 128 || (s_log_short_reads && s_sectors))
 			ProbeLog("Disc read: %.2f-%.2f MB (%u KB, sectors %u-%u)\n", s_first * 2048.0 / 1048576.0,
 				(s_first + s_sectors) * 2048.0 / 1048576.0, s_sectors * 2, s_first, s_first + s_sectors - 1);
 		s_sectors = 0;
@@ -2360,6 +2361,7 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 		std::find(enabled_patches.begin(), enabled_patches.end(), BeeCarMute::PatchName) != enabled_patches.end();
 	if (bee_car_sound_audit)
 		BeeCarMute::ResetAudit();
+	DiscReadLog::s_log_short_reads = PS4SessionLogs::FullDiagnostics();
 	DiscReadLog::s_bee_car_sound_audit = bee_car_sound_audit;
 	DiscReadLog::s_bee_car_mute = bee_car_mute;
 	g_ps4_disc_read_hook = DiscReadLog::Hook;

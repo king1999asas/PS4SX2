@@ -85,7 +85,7 @@ jobs:
           export VM_SOURCE_STAGE="$RUNNER_TEMP/ps4sx2-src"
           export VM_BUILD_DIR="$RUNNER_TEMP/ps4sx2-build"
           export PCSX2_VM_JIT=ON PCSX2_VM_FASTMEM=ON PCSX2_VM_MTVU=ON
-          export PCSX2_VM_EE_BLOCK_PROFILE=${{ inputs.ee_block_profile && 'ON' || 'OFF' }}
+          export PCSX2_VM_EE_BLOCK_PROFILE=${{ (inputs.ee_block_profile || contains(github.event.head_commit.message, '[ee-profile]')) && 'ON' || 'OFF' }}
           export PCSX2_VM_BUILD_ID="${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}"
           chmod +x "$OPENORBIS"/bin/*
           bash ps4/vm/build-wsl.sh 2 2>&1 | tee ci-output/compile.log

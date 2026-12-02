@@ -377,6 +377,73 @@ namespace PS4SessionLogs
 		return false;
 	}
 
+	// Consolidate the closed session after play, preserving every source byte.
+	inline constexpr const char* CompleteLog = "diagnostico-completo.log";
+	inline bool WriteCompleteLog(const std::string& directory)
+	{
+		DIR* dir = opendir(directory.c_str());
+		if (!dir)
+			return false;
+		std::vector<std::string> files;
+		int error = 0;
+		for (;;)
+		{
+			errno = 0;
+			dirent* entry = readdir(dir);
+			if (!entry)
+			{
+				error = errno;
+				break;
+			}
+			const std::string name(entry->d_name);
+			if (name == CompleteLog || !(name.ends_with(".log") || name.ends_with(".txt") || name.ends_with(".csv")))
+				continue;
+			files.push_back(name);
+		}
+		closedir(dir);
+		if (error || files.empty())
+			return false;
+		std::sort(files.begin(), files.end());
+		const std::string target = directory + "/" + CompleteLog;
+		const std::string temp = target + ".tmp";
+		const int out = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+		if (out < 0)
+			return false;
+		bool ok = true;
+		char buffer[16384];
+		for (const std::string& name : files)
+		{
+			FILE* input = std::fopen((directory + "/" + name).c_str(), "rb");
+			if (!input)
+			{
+				ok = false;
+				break;
+			}
+			const std::string heading = "\n===== " + name + " =====\n";
+			ok = WriteAll(out, heading.data(), heading.size());
+			while (ok)
+			{
+				const size_t n = std::fread(buffer, 1, sizeof(buffer), input);
+				if (n && !WriteAll(out, buffer, n))
+					ok = false;
+				if (n < sizeof(buffer))
+				{
+					ok = ok && std::feof(input) && !std::ferror(input);
+					break;
+				}
+			}
+			std::fclose(input);
+			if (!ok)
+				break;
+		}
+		ok = ok && fsync(out) == 0;
+		ok = close(out) == 0 && ok;
+		if (ok && rename(temp.c_str(), target.c_str()) == 0)
+			return true;
+		unlink(temp.c_str());
+		return false;
+	}
+
 	inline ArchiveResult ArchivePrevious(const char* summary = nullptr)
 	{
 		ArchiveResult result;
@@ -525,6 +592,9 @@ namespace PS4SessionLogs
 			closedir(logs);
 		}
 		if (!WriteSessionInfo(result.directory, metadata, summary) && !result.error)
+			result.error = errno ? errno : EIO;
+		if (!result.error && FullDiagnostics() && std::strcmp(metadata.platform, "menu") != 0 &&
+		    !WriteCompleteLog(result.directory))
 			result.error = errno ? errno : EIO;
 		if (!result.error)
 		{
