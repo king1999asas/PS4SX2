@@ -51,9 +51,9 @@ namespace PS4CPUSampler
 		{
 			std::atomic<pthread_t> thread{};
 			char name[16] = {};
-			std::atomic<unsigned> active{0}; // the buffer the handler writes to
-			std::atomic<unsigned> count[2] = {};
-			uint64_t samples[2][MaxSamples];
+			// Single producer (this thread's SIGPROF handler), single EE reader.
+			std::atomic<unsigned> write_pos{0}, read_pos{0};
+			uint64_t samples[MaxSamples];
 		};
 		ThreadSlot s_threads[MaxThreads];
 		std::atomic<int> s_thread_count{0}; // slots handed out (a slot is live once its thread is set)
@@ -98,12 +98,11 @@ namespace PS4CPUSampler
 							rip = ret | CallerTag;
 					}
 				}
-				const unsigned b = t.active.load(std::memory_order_acquire) & 1;
-				const unsigned n = t.count[b].load(std::memory_order_relaxed);
-				if (n < MaxSamples)
+				const unsigned write = t.write_pos.load(std::memory_order_relaxed);
+				if (write - t.read_pos.load(std::memory_order_acquire) < MaxSamples)
 				{
-					t.samples[b][n] = rip;
-					t.count[b].store(n + 1, std::memory_order_release);
+					t.samples[write % MaxSamples] = rip;
+					t.write_pos.store(write + 1, std::memory_order_release);
 				}
 				return;
 			}
@@ -373,24 +372,18 @@ namespace PS4CPUSampler
 		if (!s_running.load(std::memory_order_relaxed))
 			return;
 		const int count = std::min(s_thread_count.load(std::memory_order_acquire), MaxThreads);
-		unsigned old_buffer[MaxThreads];
-		for (int i = 0; i < count; i++)
-			old_buffer[i] = s_threads[i].active.fetch_xor(1, std::memory_order_acq_rel) & 1;
-		// Let a handler that read the old buffer index finish its store.
-		const timespec settle = {0, 2000000};
-		nanosleep(&settle, nullptr);
 		RefreshModules();
 		for (int i = 0; i < count; i++)
 		{
 			ThreadSlot& t = s_threads[i];
 			if (!t.thread.load(std::memory_order_acquire))
 				continue;
-			const unsigned b = old_buffer[i];
-			const unsigned n = std::min(t.count[b].load(std::memory_order_acquire), MaxSamples);
+			const unsigned read = t.read_pos.load(std::memory_order_relaxed);
+			const unsigned n = t.write_pos.load(std::memory_order_acquire) - read;
 			s_keys.resize(n);
 			for (unsigned j = 0; j < n; j++)
-				s_keys[j] = Classify(t.samples[b][j]);
-			t.count[b].store(0, std::memory_order_release);
+				s_keys[j] = Classify(t.samples[(read + j) % MaxSamples]);
+			t.read_pos.store(read + n, std::memory_order_release);
 			if (n == 0)
 				continue;
 			std::sort(s_keys.begin(), s_keys.end());
