@@ -44,6 +44,17 @@ namespace PS4AudioLimiter
 		{
 			end = needed; // attack: reach the block's gain within AttackFrames
 			ramp = std::min(AttackFrames, frames);
+			// Finish the attack before an early transient exceeds the ceiling.
+			// A peak on the first frame needs the full reduction immediately.
+			for (unsigned f = 0; f + 1 < ramp; f++)
+			{
+				const float frame_peak = std::max(std::fabs(samples[2 * f]), std::fabs(samples[2 * f + 1]));
+				if (frame_peak * start > Ceiling)
+				{
+					ramp = f + 1;
+					break;
+				}
+			}
 		}
 		else
 		{
@@ -54,7 +65,7 @@ namespace PS4AudioLimiter
 			return; // nothing to do: the usual case
 		for (unsigned f = 0; f < frames; f++)
 		{
-			const float g = f < ramp ? start + (end - start) * (static_cast<float>(f + 1) / static_cast<float>(ramp)) : end;
+			const float g = f + 1 < ramp ? start + (end - start) * (static_cast<float>(f + 1) / static_cast<float>(ramp)) : end;
 			samples[f * 2] *= g;
 			samples[f * 2 + 1] *= g;
 		}
