@@ -155,12 +155,22 @@ namespace PS4VKWorker
 			(*static_cast<T*>(p))();
 		}
 
+		void Fallback();
+
 		// Storage for a T followed by `extra` bytes of arrays (*extra_out). Construct the T, then Commit().
 		template <typename T>
 		void* Alloc(size_t extra, unsigned char** extra_out)
 		{
 			static_assert(alignof(T) <= 16);
-			const size_t bytes = sizeof(Header) + Align16(sizeof(T)) + extra;
+			constexpr size_t fixed = sizeof(Header) + Align16(sizeof(T));
+			static_assert(fixed <= RingSize / 2);
+			// A wrapping reservation also needs end padding of up to bytes - 16.
+			if (extra > RingSize / 2 - fixed)
+			{
+				Fallback();
+				return nullptr;
+			}
+			const size_t bytes = fixed + extra;
 			unsigned char* base = Reserve(bytes);
 			Header* h = reinterpret_cast<Header*>(base);
 			h->exec = &Exec<T>;
@@ -347,6 +357,8 @@ namespace PS4VKWorker
 			}
 			unsigned char* p;
 			void* mem = Alloc<CPipelineBarrier>(ArrayBytes(m, nm) + ArrayBytes(b, nb) + ArrayBytes(i, ni), &p);
+			if (!mem)
+				return R.vkCmdPipelineBarrier(cb, src, dst, deps, nm, m, nb, b, ni, i);
 			const VkMemoryBarrier* cm = CopyArray(p, m, nm);
 			const VkBufferMemoryBarrier* cbb = CopyArray(p, b, nb);
 			const VkImageMemoryBarrier* ci = CopyArray(p, i, ni);
@@ -365,6 +377,8 @@ namespace PS4VKWorker
 				return R.vkCmdClearAttachments(cb, na, a, nr, r);
 			unsigned char* p;
 			void* mem = Alloc<CClearAttachments>(ArrayBytes(a, na) + ArrayBytes(r, nr), &p);
+			if (!mem)
+				return R.vkCmdClearAttachments(cb, na, a, nr, r);
 			const VkClearAttachment* ca = CopyArray(p, a, na);
 			const VkClearRect* cr = CopyArray(p, r, nr);
 			new (mem) CClearAttachments{cb, na, ca, nr, cr};
@@ -387,6 +401,8 @@ namespace PS4VKWorker
 			}
 			unsigned char* p;
 			void* mem = Alloc<CBeginRenderPass>(ArrayBytes(info->pClearValues, info->clearValueCount), &p);
+			if (!mem)
+				return R.vkCmdBeginRenderPass(cb, info, contents);
 			VkRenderPassBeginInfo copy = *info;
 			copy.pClearValues = CopyArray(p, info->pClearValues, info->clearValueCount);
 			if (!copy.pClearValues)
@@ -419,6 +435,8 @@ namespace PS4VKWorker
 				return R.vkCmdPushConstants(cb, layout, stages, offset, size, data);
 			unsigned char* p;
 			void* mem = Alloc<CPushConstants>(ArrayBytes(static_cast<const uint8_t*>(data), size), &p);
+			if (!mem)
+				return R.vkCmdPushConstants(cb, layout, stages, offset, size, data);
 			const void* copy = CopyArray(p, static_cast<const uint8_t*>(data), size);
 			new (mem) CPushConstants{cb, layout, stages, offset, size, copy};
 			Commit();
@@ -462,6 +480,8 @@ namespace PS4VKWorker
 				return R.vkCmdClearColorImage(cb, image, layout, color, n, ranges);
 			unsigned char* p;
 			void* mem = Alloc<CClearColorImage>(ArrayBytes(ranges, n), &p);
+			if (!mem)
+				return R.vkCmdClearColorImage(cb, image, layout, color, n, ranges);
 			const VkImageSubresourceRange* cr = CopyArray(p, ranges, n);
 			new (mem) CClearColorImage{cb, image, layout, *color, n, cr};
 			Commit();
@@ -490,6 +510,8 @@ namespace PS4VKWorker
 				return R.vkCmdSetViewport(cb, first, n, v);
 			unsigned char* p;
 			void* mem = Alloc<CSetViewport>(ArrayBytes(v, n), &p);
+			if (!mem)
+				return R.vkCmdSetViewport(cb, first, n, v);
 			const VkViewport* cv = CopyArray(p, v, n);
 			new (mem) CSetViewport{cb, first, n, cv};
 			Commit();
@@ -506,6 +528,8 @@ namespace PS4VKWorker
 				return R.vkCmdSetScissor(cb, first, n, r);
 			unsigned char* p;
 			void* mem = Alloc<CSetScissor>(ArrayBytes(r, n), &p);
+			if (!mem)
+				return R.vkCmdSetScissor(cb, first, n, r);
 			const VkRect2D* cr = CopyArray(p, r, n);
 			new (mem) CSetScissor{cb, first, n, cr};
 			Commit();
@@ -561,6 +585,8 @@ namespace PS4VKWorker
 				return R.vkCmdBlitImage(cb, src, src_layout, dst, dst_layout, n, regions, filter);
 			unsigned char* p;
 			void* mem = Alloc<CBlitImage>(ArrayBytes(regions, n), &p);
+			if (!mem)
+				return R.vkCmdBlitImage(cb, src, src_layout, dst, dst_layout, n, regions, filter);
 			const VkImageBlit* cr = CopyArray(p, regions, n);
 			new (mem) CBlitImage{cb, src, src_layout, dst, dst_layout, n, cr, filter};
 			Commit();
@@ -579,6 +605,8 @@ namespace PS4VKWorker
 				return R.vkCmdBindDescriptorSets(cb, point, layout, first, n, sets, nd, dynamic);
 			unsigned char* p;
 			void* mem = Alloc<CBindDescriptorSets>(ArrayBytes(sets, n) + ArrayBytes(dynamic, nd), &p);
+			if (!mem)
+				return R.vkCmdBindDescriptorSets(cb, point, layout, first, n, sets, nd, dynamic);
 			const VkDescriptorSet* cs = CopyArray(p, sets, n);
 			const uint32_t* cd = CopyArray(p, dynamic, nd);
 			new (mem) CBindDescriptorSets{cb, point, layout, first, n, cs, cd ? nd : 0, cd};
@@ -608,6 +636,8 @@ namespace PS4VKWorker
 				return R.vkCmdSetColorWriteMaskEXT(cb, first, n, masks);
 			unsigned char* p;
 			void* mem = Alloc<CSetColorWriteMask>(ArrayBytes(masks, n), &p);
+			if (!mem)
+				return R.vkCmdSetColorWriteMaskEXT(cb, first, n, masks);
 			const VkColorComponentFlags* cm = CopyArray(p, masks, n);
 			new (mem) CSetColorWriteMask{cb, first, n, cm};
 			Commit();
@@ -624,6 +654,8 @@ namespace PS4VKWorker
 				return R.vkCmdSetColorBlendEquationEXT(cb, first, n, eq);
 			unsigned char* p;
 			void* mem = Alloc<CSetColorBlendEquation>(ArrayBytes(eq, n), &p);
+			if (!mem)
+				return R.vkCmdSetColorBlendEquationEXT(cb, first, n, eq);
 			const VkColorBlendEquationEXT* ce = CopyArray(p, eq, n);
 			new (mem) CSetColorBlendEquation{cb, first, n, ce};
 			Commit();
@@ -640,6 +672,8 @@ namespace PS4VKWorker
 				return R.vkCmdSetColorBlendEnableEXT(cb, first, n, enables);
 			unsigned char* p;
 			void* mem = Alloc<CSetColorBlendEnable>(ArrayBytes(enables, n), &p);
+			if (!mem)
+				return R.vkCmdSetColorBlendEnableEXT(cb, first, n, enables);
 			const VkBool32* ce = CopyArray(p, enables, n);
 			new (mem) CSetColorBlendEnable{cb, first, n, ce};
 			Commit();
@@ -685,7 +719,7 @@ namespace PS4VKWorker
 				return R.vkCmdPushDescriptorSetKHR(cb, point, layout, set, n, writes);
 			size_t extra = ArrayBytes(writes, n);
 			bool supported = true;
-			for (uint32_t k = 0; k < n; k++)
+			for (uint32_t k = 0; k < n && supported && extra <= RingSize / 2; k++)
 			{
 				const VkWriteDescriptorSet& w = writes[k];
 				if (w.pNext)
@@ -706,6 +740,8 @@ namespace PS4VKWorker
 			}
 			unsigned char* p;
 			void* mem = Alloc<CPushDescriptorSet>(extra, &p);
+			if (!mem)
+				return R.vkCmdPushDescriptorSetKHR(cb, point, layout, set, n, writes);
 			VkWriteDescriptorSet* cw = CopyArray(p, writes, n);
 			for (uint32_t k = 0; k < n && cw; k++)
 			{
@@ -749,15 +785,21 @@ namespace PS4VKWorker
 		void PushLabel(VkCommandBuffer cb, int kind, const VkDebugUtilsLabelEXT* label)
 		{
 			const char* name = (label && label->pLabelName) ? label->pLabelName : "";
-			const uint32_t len = static_cast<uint32_t>(std::strlen(name)) + 1;
+			const size_t len = std::strlen(name) + 1;
 			unsigned char* p;
-			void* mem = Alloc<CDebugLabel>(kind == 2 ? 0 : ArrayBytes(name, len), &p);
+			void* mem = Alloc<CDebugLabel>(kind == 2 ? 0 : Align16(len), &p);
+			if (!mem)
+			{
+				if (kind == 0)
+					return R.vkCmdBeginDebugUtilsLabelEXT(cb, label);
+				return R.vkCmdInsertDebugUtilsLabelEXT(cb, label);
+			}
 			VkDebugUtilsLabelEXT copy = {VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
 			if (kind != 2)
 			{
 				if (label)
 					std::memcpy(copy.color, label->color, sizeof(copy.color));
-				copy.pLabelName = CopyArray(p, name, len);
+				copy.pLabelName = CopyArray(p, name, static_cast<uint32_t>(len));
 			}
 			new (mem) CDebugLabel{cb, kind, copy};
 			Commit();
@@ -813,6 +855,8 @@ namespace PS4VKWorker
 				return R.vkCmdCopyImageToBuffer(cb, image, layout, buffer, n, regions);
 			unsigned char* p;
 			void* mem = Alloc<CCopyImageToBuffer>(ArrayBytes(regions, n), &p);
+			if (!mem)
+				return R.vkCmdCopyImageToBuffer(cb, image, layout, buffer, n, regions);
 			const VkBufferImageCopy* cr = CopyArray(p, regions, n);
 			new (mem) CCopyImageToBuffer{cb, image, layout, buffer, n, cr};
 			Commit();
@@ -831,6 +875,8 @@ namespace PS4VKWorker
 				return R.vkCmdCopyImage(cb, src, src_layout, dst, dst_layout, n, regions);
 			unsigned char* p;
 			void* mem = Alloc<CCopyImage>(ArrayBytes(regions, n), &p);
+			if (!mem)
+				return R.vkCmdCopyImage(cb, src, src_layout, dst, dst_layout, n, regions);
 			const VkImageCopy* cr = CopyArray(p, regions, n);
 			new (mem) CCopyImage{cb, src, src_layout, dst, dst_layout, n, cr};
 			Commit();
@@ -848,6 +894,8 @@ namespace PS4VKWorker
 				return R.vkCmdCopyBufferToImage(cb, buffer, image, layout, n, regions);
 			unsigned char* p;
 			void* mem = Alloc<CCopyBufferToImage>(ArrayBytes(regions, n), &p);
+			if (!mem)
+				return R.vkCmdCopyBufferToImage(cb, buffer, image, layout, n, regions);
 			const VkBufferImageCopy* cr = CopyArray(p, regions, n);
 			new (mem) CCopyBufferToImage{cb, buffer, image, layout, n, cr};
 			Commit();
@@ -864,6 +912,8 @@ namespace PS4VKWorker
 				return R.vkCmdCopyBuffer(cb, src, dst, n, regions);
 			unsigned char* p;
 			void* mem = Alloc<CCopyBuffer>(ArrayBytes(regions, n), &p);
+			if (!mem)
+				return R.vkCmdCopyBuffer(cb, src, dst, n, regions);
 			const VkBufferCopy* cr = CopyArray(p, regions, n);
 			new (mem) CCopyBuffer{cb, src, dst, n, cr};
 			Commit();
@@ -882,6 +932,8 @@ namespace PS4VKWorker
 				return R.vkCmdClearDepthStencilImage(cb, image, layout, value, n, ranges);
 			unsigned char* p;
 			void* mem = Alloc<CClearDepthStencilImage>(ArrayBytes(ranges, n), &p);
+			if (!mem)
+				return R.vkCmdClearDepthStencilImage(cb, image, layout, value, n, ranges);
 			const VkImageSubresourceRange* cr = CopyArray(p, ranges, n);
 			new (mem) CClearDepthStencilImage{cb, image, layout, *value, n, cr};
 			Commit();
@@ -899,6 +951,8 @@ namespace PS4VKWorker
 				return R.vkCmdBindVertexBuffers(cb, first, n, buffers, offsets);
 			unsigned char* p;
 			void* mem = Alloc<CBindVertexBuffers>(ArrayBytes(buffers, n) + ArrayBytes(offsets, n), &p);
+			if (!mem)
+				return R.vkCmdBindVertexBuffers(cb, first, n, buffers, offsets);
 			const VkBuffer* cbuf = CopyArray(p, buffers, n);
 			const VkDeviceSize* coff = CopyArray(p, offsets, n);
 			new (mem) CBindVertexBuffers{cb, first, n, cbuf, coff};
