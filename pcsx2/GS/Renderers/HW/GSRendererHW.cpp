@@ -2968,16 +2968,31 @@ ORBIS_M2(0);
 	}
 
 #if defined(PCSX2_PS4_VM_BOOT)
-	// The GS receives primitives, not game objects. Limit this optional filter
-	// to small additive textured sprites used for glows and sparks.
-	if (PS4GSProfile::reduce_particles.load(std::memory_order_relaxed) &&
-		m_vt.m_primclass == GS_SPRITE_CLASS && PRIM->TME && PRIM->ABE &&
-		context->ALPHA.IsAdditive() && context->ZBUF.ZMSK && m_cached_ctx.DepthRead() &&
-		!context->TEST.DATE && !m_channel_shuffle && context->TEX0.TBP0 != context->FRAME.Block() &&
-		m_vt.m_max.p.x - m_vt.m_min.p.x <= 64.0f && m_vt.m_max.p.y - m_vt.m_min.p.y <= 64.0f)
+	using PS4GSProfile::EffectFilter;
+	const EffectFilter filter = PS4GSProfile::effect_filter.load(std::memory_order_relaxed);
+	if (filter != EffectFilter::Off && PRIM->ABE && context->ZBUF.ZMSK &&
+		!context->TEST.DATE && !m_channel_shuffle && (!PRIM->TME || context->TEX0.TBP0 != context->FRAME.Block()))
 	{
-		PS4GSProfile::skipped_particle_draws.fetch_add(1, std::memory_order_relaxed);
-		return;
+		const bool basic = filter == EffectFilter::Particles;
+		const bool sprite = m_vt.m_primclass == GS_SPRITE_CLASS;
+		const bool triangle = m_vt.m_primclass == GS_TRIANGLE_CLASS;
+		const bool small = m_vt.m_max.p.x - m_vt.m_min.p.x <= 64.0f && m_vt.m_max.p.y - m_vt.m_min.p.y <= 64.0f;
+		const auto& blend = context->ALPHA;
+		const bool glow = blend.IsAdditive() && (basic ? sprite && small && PRIM->TME && m_cached_ctx.DepthRead() :
+			(sprite || triangle || m_vt.m_primclass == GS_POINT_CLASS));
+		// Projected, depth-tested translucent triangles also occur in environment
+		// reflections. Ordinary fixed-UV HUD quads do not match this rule.
+		const bool translucent = blend.A == 0 && blend.B == 1 && blend.D == 1 &&
+			((blend.C == 2 && blend.FIX > 0 && blend.FIX < 128) || (blend.C == 0 && m_vt.m_min.c.a < 128));
+		const bool reflection = !basic && triangle && PRIM->TME && !PRIM->FST && m_cached_ctx.DepthRead() && translucent;
+		const bool soft_sprite = !basic && sprite && PRIM->TME && small && m_cached_ctx.DepthRead() && translucent;
+		if (glow || reflection || soft_sprite)
+		{
+			PS4GSProfile::skipped_particle_draws.fetch_add(1, std::memory_order_relaxed);
+			if (reflection)
+				PS4GSProfile::skipped_reflection_candidates.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
 	}
 #endif
 

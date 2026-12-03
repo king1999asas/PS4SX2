@@ -90,7 +90,9 @@ namespace PS4GSProfile
 		vk_dyn_blend_sets = 0;
 	// (AI-assisted) "Agrupar dibujos" (upstream's draw buffering): draws kept apart in another buffer instead of
 	// cutting, and the cuts it couldn't avoid (GSState::CheckFlushes). Counted whenever the option is on.
-	inline std::atomic<bool> reduce_particles{false};
+	enum class EffectFilter { Off, Particles, GlowsAndReflections };
+	inline std::atomic<EffectFilter> effect_filter{EffectFilter::Off};
+	inline std::atomic<u64> skipped_reflection_candidates{0};
 	inline std::atomic<u64> skipped_particle_draws{0};
 	inline u64 drawbuf_kept = 0, drawbuf_flushed = 0;
 	// (AI-assisted) What differed from the previous draw when the Vulkan pipeline changed (GSDeviceVK::

@@ -430,8 +430,8 @@ namespace PS4GameMenu
 				{"No", "Sí"}, 2},
 			{"Dibujo en paralelo", "Experimental: otro núcleo de la PS4 prepara los dibujos para la GPU y los gráficos (GS) quedan más libres. Si el juego se cuelga o ves fallos, pon No.",
 				{"No", "Sí"}, 2},
-			{"Reducir partículas", "Experimental: omite dibujos pequeños de brillo con prueba de profundidad. Puede ocultar otros efectos. Se guarda para este juego.",
-				{"No", "Sí"}, 2},
+			{"Filtro de efectos", "Básico: chispas pequeñas. Intenso: también brillos aditivos y posibles reflejos transparentes. Puede ocultar luces, cristales o elementos del menú.",
+				{"No", "Partículas (básico)", "Partículas, brillos y reflejos"}, 3},
 			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PS4SX2.",
 				{"Alta", "Normal"}, 2},
 			{"Diagnóstico completo", "Para pruebas: logs completos con perfiles y copia al USB (20 partidas). Añade carga. Con No: un log pequeño de las 10 últimas.",
@@ -511,7 +511,7 @@ namespace PS4GameMenu
 				case 12: return marked("vm-gs-draw-buffering") ? 1u : 0u;
 				case 13: return marked("vm-dyn-blend") ? 1u : 0u;
 				case 14: return marked("vm-vk-worker") ? 1u : 0u;
-				case 15: return marked("vm-reduce-particles") ? 1u : 0u;
+				case 15: return marked("vm-filter-glows-reflections") ? 2u : marked("vm-reduce-particles") ? 1u : 0u;
 				case 16: return marked("vm-no-thread-priority") ? 1u : 0u;
 				default:
 					return marked("vm-ee-hotspots") || marked("vm-profile-perf") ||
@@ -566,7 +566,10 @@ namespace PS4GameMenu
 					set("vm-dyn-blend", value == 1);
 					break;
 				case 14: set("vm-vk-worker", value == 1); break;
-				case 15: set("vm-reduce-particles", value == 1); break;
+				case 15:
+					set("vm-reduce-particles", value == 1);
+					set("vm-filter-glows-reflections", value == 2);
+					break;
 				case 16: set("vm-no-thread-priority", value == 1); break;
 				default:
 					set("vm-no-ee-hotspots", false);
@@ -591,7 +594,7 @@ namespace PS4GameMenu
 			"vm-ee-cycle-skip", "vm-ee-cycle-skip2", "vm-ee-cycle-skip3", "vm-fast-cdvd", "vm-skip-smc", "vm-smc-pages",
 			"vm-gpu-readback-unsync", "vm-gpu-readback-off", "vm-blend-minimum", "vm-no-fast-boot", "vm-no-audio",
 			"vm-fast-math", "vm-no-kernel-hle", "vm-gs-frameskip-auto", "vm-gs-frameskip-half", "vm-gs-frameskip-max",
-			"vm-gs-draw-buffering", "vm-dyn-blend", "vm-vk-worker", "vm-reduce-particles"};
+			"vm-gs-draw-buffering", "vm-dyn-blend", "vm-vk-worker", "vm-reduce-particles", "vm-filter-glows-reflections"};
 		struct CurrentGame
 		{
 			std::string serial;
