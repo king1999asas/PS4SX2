@@ -71,7 +71,11 @@ namespace PS4VKWorker
 		Threading::KernelSemaphore* s_wake = nullptr;
 		bool s_started = false;
 		bool s_failed = false;
-		std::atomic<bool> s_active{false};
+		// Zero disables deferral. Each activation gets a fresh token, so a GS
+		// thread from an earlier device cannot enqueue commands after reinstall.
+		std::atomic<uint64_t> s_active_generation{0};
+		uint64_t s_generation = 0; // updated only by the recording thread at activation
+		__attribute__((tls_model("initial-exec"))) thread_local uint64_t t_generation = 0;
 		pthread_t s_recording_thread{}; // installed together with the device function table
 
 		// Drain and submit counters can have multiple writers; the heartbeat reads their deltas.
@@ -92,7 +96,11 @@ namespace PS4VKWorker
 		constexpr size_t Align16(size_t v) { return (v + 15) & ~size_t(15); }
 
 		inline bool RecordingThread() { return pthread_equal(pthread_self(), s_recording_thread); }
-		inline bool Deferring() { return s_active.load(std::memory_order_relaxed) && RecordingThread(); }
+		inline bool Deferring()
+		{
+			const uint64_t active = s_active_generation.load(std::memory_order_relaxed);
+			return active != 0 && active == t_generation;
+		}
 
 		void WakeWorker()
 		{
@@ -913,24 +921,25 @@ namespace PS4VKWorker
 		// The mode changes only here, between command buffers: whatever was recorded is drained first.
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkQueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo* submits, VkFence fence)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 			{
 				Drain();
 				st_submits_active.fetch_add(1, std::memory_order_relaxed);
 			}
 			const bool want = requested.load(std::memory_order_relaxed);
 			// Only the thread that records (the GS thread) switches the mode.
-			if (want != s_active && RecordingThread())
+			if (want != (s_active_generation.load(std::memory_order_relaxed) != 0) && RecordingThread())
 			{
 				if (want && StartWorker())
 				{
-					s_active = true;
+					t_generation = ++s_generation;
+					s_active_generation.store(t_generation, std::memory_order_release);
 					s_ever_active = true;
 					ProbeLog("GS Vulkan worker: on (Dibujo en paralelo)\n");
 				}
 				else if (!want)
 				{
-					s_active = false;
+					s_active_generation.store(0, std::memory_order_release);
 					ProbeLog("GS Vulkan worker: off\n");
 				}
 			}
@@ -938,62 +947,62 @@ namespace PS4VKWorker
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkEndCommandBuffer(VkCommandBuffer cb)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkEndCommandBuffer(cb);
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkBeginCommandBuffer(VkCommandBuffer cb, const VkCommandBufferBeginInfo* info)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkBeginCommandBuffer(cb, info);
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkResetCommandPool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkResetCommandPool(device, pool, flags);
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkResetCommandBuffer(VkCommandBuffer cb, VkCommandBufferResetFlags flags)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkResetCommandBuffer(cb, flags);
 		}
 		VKAPI_ATTR void VKAPI_CALL T_vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t n, const VkCommandBuffer* buffers)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			R.vkFreeCommandBuffers(device, pool, n, buffers);
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkQueueWaitIdle(VkQueue queue)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkQueueWaitIdle(queue);
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkDeviceWaitIdle(VkDevice device)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkDeviceWaitIdle(device);
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkQueuePresentKHR(queue, info);
 		}
 		VKAPI_ATTR void VKAPI_CALL T_vkUpdateDescriptorSets(VkDevice device, uint32_t nw, const VkWriteDescriptorSet* writes,
 			uint32_t nc, const VkCopyDescriptorSet* copies)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			R.vkUpdateDescriptorSets(device, nw, writes, nc, copies);
 		}
 		VKAPI_ATTR VkResult VKAPI_CALL T_vkResetDescriptorPool(VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags)
 		{
-			if (s_active)
+			if (s_active_generation.load(std::memory_order_acquire))
 				Drain();
 			return R.vkResetDescriptorPool(device, pool, flags);
 		}
@@ -1003,10 +1012,10 @@ namespace PS4VKWorker
 	{
 		// Called after the entry points were (re)loaded from the driver; a second call without a reload keeps
 		// the real ones.
-		if (s_active)
+		if (s_active_generation.load(std::memory_order_acquire))
 		{
 			Drain();
-			s_active = false;
+			s_active_generation.store(0, std::memory_order_release);
 		}
 		s_recording_thread = pthread_self();
 		unsigned wrapped = 0;
@@ -1035,7 +1044,7 @@ namespace PS4VKWorker
 		const double ms_per_tick = 1.0 / 1596000.0; // Jaguar TSC: 1.596 GHz
 		ProbeLog("GS Vulkan worker: active=%d commands_per_second=%.0f KiB_per_second=%.0f submits=%llu drains=%llu "
 				 "gs_wait_drain_ms_per_second=%.1f gs_wait_full_ms_per_second=%.1f worker_busy=%.0f%% sleeps=%llu fallbacks=%llu\n",
-			s_active ? 1 : 0, (now.cmds - s_seen.cmds) / seconds, (now.bytes - s_seen.bytes) / 1024.0 / seconds,
+			s_active_generation.load(std::memory_order_relaxed) ? 1 : 0, (now.cmds - s_seen.cmds) / seconds, (now.bytes - s_seen.bytes) / 1024.0 / seconds,
 			static_cast<unsigned long long>(now.submits - s_seen.submits), static_cast<unsigned long long>(now.drains - s_seen.drains),
 			(now.drain_ticks - s_seen.drain_ticks) * ms_per_tick / seconds, (now.full_ticks - s_seen.full_ticks) * ms_per_tick / seconds,
 			(now.busy - s_seen.busy) * ms_per_tick / seconds / 10.0, static_cast<unsigned long long>(now.sleeps - s_seen.sleeps),
