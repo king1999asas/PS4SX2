@@ -67,6 +67,8 @@ namespace PS4VKWorker
 		alignas(64) std::atomic<uint64_t> s_read{0}; // published by the worker
 		alignas(64) std::atomic<bool> s_sleeping{false};
 		alignas(64) uint64_t s_wpos = 0; // producer: end of the last committed command
+		// Producer-owned lower bound on the space already released by the worker.
+		uint64_t s_cached_read = 0;
 		size_t s_pending = 0; // producer: bytes reserved for the command being written
 		Threading::KernelSemaphore* s_wake = nullptr;
 		bool s_started = false;
@@ -110,12 +112,19 @@ namespace PS4VKWorker
 
 		void WaitForSpace(size_t bytes)
 		{
-			if (s_wpos + bytes - s_read.load(std::memory_order_acquire) <= RingSize)
+			const uint64_t end = s_wpos + bytes;
+			if (end - s_cached_read <= RingSize)
+				return;
+			s_cached_read = s_read.load(std::memory_order_acquire);
+			if (end - s_cached_read <= RingSize)
 				return;
 			const uint64_t t0 = __rdtsc();
 			WakeWorker();
-			while (s_wpos + bytes - s_read.load(std::memory_order_acquire) > RingSize)
+			do
+			{
 				_mm_pause();
+				s_cached_read = s_read.load(std::memory_order_acquire);
+			} while (end - s_cached_read > RingSize);
 			Bump(st_full_ticks, __rdtsc() - t0);
 		}
 
