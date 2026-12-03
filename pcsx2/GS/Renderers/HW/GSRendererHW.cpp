@@ -2967,6 +2967,20 @@ ORBIS_M2(0);
 		return;
 	}
 
+#if defined(PCSX2_PS4_VM_BOOT)
+	// The GS receives primitives, not game objects. Limit this optional filter
+	// to small additive textured sprites used for glows and sparks.
+	if (PS4GSProfile::reduce_particles.load(std::memory_order_relaxed) &&
+		m_vt.m_primclass == GS_SPRITE_CLASS && PRIM->TME && PRIM->ABE &&
+		context->ALPHA.IsAdditive() && context->ZBUF.ZMSK && m_cached_ctx.DepthRead() &&
+		!context->TEST.DATE && !m_channel_shuffle && context->TEX0.TBP0 != context->FRAME.Block() &&
+		m_vt.m_max.p.x - m_vt.m_min.p.x <= 64.0f && m_vt.m_max.p.y - m_vt.m_min.p.y <= 64.0f)
+	{
+		PS4GSProfile::skipped_particle_draws.fetch_add(1, std::memory_order_relaxed);
+		return;
+	}
+#endif
+
 	// Sometimes everything will get reset and it will draw a single black point in the top left corner,
 	// which can cause invalid targets to be created, so might as well skip it.
 	if (GSVector4i(m_vt.m_min.p.xyxy(m_vt.m_max.p)).eq(GSVector4i::zero()) && m_vt.m_eq.rgba == 0xffff && 

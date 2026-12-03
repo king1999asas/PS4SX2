@@ -389,9 +389,9 @@ namespace PS4GameMenu
 		// Settings view. Each option is stored as the marker files that main.cpp
 		// reads, so it applies to the next game started from the launcher.
 		constexpr const char* SettingPrefix = "ps4sx2://setting/";
-		constexpr size_t SettingCount = 17;
+		constexpr size_t SettingCount = 18;
 		// Settings from here on apply to every game (not saved per game).
-		constexpr size_t FirstGlobalSetting = 15;
+		constexpr size_t FirstGlobalSetting = 16;
 		struct LauncherSetting
 		{
 			const char* name;
@@ -429,6 +429,8 @@ namespace PS4GameMenu
 			{"Mezcla dinámica", "Experimental: la GPU cambia la transparencia en cada dibujo sin cambiar de programa. En Bee Movie no ayudó; si ves colores o transparencias mal, pon No.",
 				{"No", "Sí"}, 2},
 			{"Dibujo en paralelo", "Experimental: otro núcleo de la PS4 prepara los dibujos para la GPU y los gráficos (GS) quedan más libres. Si el juego se cuelga o ves fallos, pon No.",
+				{"No", "Sí"}, 2},
+			{"Reducir partículas", "Experimental: omite dibujos pequeños de brillo con prueba de profundidad. Puede ocultar otros efectos. Se guarda para este juego.",
 				{"No", "Sí"}, 2},
 			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PS4SX2.",
 				{"Alta", "Normal"}, 2},
@@ -509,7 +511,8 @@ namespace PS4GameMenu
 				case 12: return marked("vm-gs-draw-buffering") ? 1u : 0u;
 				case 13: return marked("vm-dyn-blend") ? 1u : 0u;
 				case 14: return marked("vm-vk-worker") ? 1u : 0u;
-				case 15: return marked("vm-no-thread-priority") ? 1u : 0u;
+				case 15: return marked("vm-reduce-particles") ? 1u : 0u;
+				case 16: return marked("vm-no-thread-priority") ? 1u : 0u;
 				default:
 					return marked("vm-ee-hotspots") || marked("vm-profile-perf") ||
 					       marked("vm-profile-ee") || marked("vm-profile-gs") || marked("vm-profile-ipu") ? 1u : 0u;
@@ -563,7 +566,8 @@ namespace PS4GameMenu
 					set("vm-dyn-blend", value == 1);
 					break;
 				case 14: set("vm-vk-worker", value == 1); break;
-				case 15: set("vm-no-thread-priority", value == 1); break;
+				case 15: set("vm-reduce-particles", value == 1); break;
+				case 16: set("vm-no-thread-priority", value == 1); break;
 				default:
 					set("vm-no-ee-hotspots", false);
 					set("vm-no-perf-profile", false);
@@ -587,7 +591,7 @@ namespace PS4GameMenu
 			"vm-ee-cycle-skip", "vm-ee-cycle-skip2", "vm-ee-cycle-skip3", "vm-fast-cdvd", "vm-skip-smc", "vm-smc-pages",
 			"vm-gpu-readback-unsync", "vm-gpu-readback-off", "vm-blend-minimum", "vm-no-fast-boot", "vm-no-audio",
 			"vm-fast-math", "vm-no-kernel-hle", "vm-gs-frameskip-auto", "vm-gs-frameskip-half", "vm-gs-frameskip-max",
-			"vm-gs-draw-buffering", "vm-dyn-blend", "vm-vk-worker"};
+			"vm-gs-draw-buffering", "vm-dyn-blend", "vm-vk-worker", "vm-reduce-particles"};
 		struct CurrentGame
 		{
 			std::string serial;

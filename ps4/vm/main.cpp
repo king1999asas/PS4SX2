@@ -1703,6 +1703,9 @@ void VMHostPoll()
 		PS4CPUSampler::LogInterval(interval);
 		PS4GSFrameSkip::LogInterval(interval);
 		PS4VKWorker::LogInterval(interval);
+		if (PS4GSProfile::reduce_particles.load(std::memory_order_relaxed))
+			ProbeLog("GS particle filter: skipped_draws_total=%llu\n",
+				static_cast<unsigned long long>(PS4GSProfile::skipped_particle_draws.load(std::memory_order_relaxed)));
 		if (EmuConfig.GS.UserHacks_DrawBuffering)
 		{
 			const u64 kept = PS4GSProfile::drawbuf_kept, flushed = PS4GSProfile::drawbuf_flushed;
@@ -2407,6 +2410,7 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 		// (AI-assisted) "Agrupar dibujos": draws that alternate between a few states are kept in separate
 		// buffers and drawn together instead of one by one (upstream's draw buffering; the game database
 		// still turns it on for the games it lists).
+		PS4GSProfile::reduce_particles.store(access("/data/PS4SX2/vm-reduce-particles", F_OK) == 0, std::memory_order_relaxed);
 		g_ps4_draw_buffering = access("/data/PS4SX2/vm-gs-draw-buffering", F_OK) == 0;
 		// (AI-assisted) "Mezcla dinámica" (GSDeviceVK::BindDrawPipeline), per game; the device is made before the
 		// game's settings load, so the choice is read per draw. Off by default: in Bee Movie (PKG-101) the

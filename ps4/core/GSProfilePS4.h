@@ -5,6 +5,7 @@
 #if defined(PCSX2_PS4_VM_BOOT)
 #include "common/Pcsx2Defs.h"
 #include "common/Timer.h"
+#include <atomic>
 
 namespace PS4GSProfile
 {
@@ -89,6 +90,8 @@ namespace PS4GSProfile
 		vk_dyn_blend_sets = 0;
 	// (AI-assisted) "Agrupar dibujos" (upstream's draw buffering): draws kept apart in another buffer instead of
 	// cutting, and the cuts it couldn't avoid (GSState::CheckFlushes). Counted whenever the option is on.
+	inline std::atomic<bool> reduce_particles{false};
+	inline std::atomic<u64> skipped_particle_draws{0};
 	inline u64 drawbuf_kept = 0, drawbuf_flushed = 0;
 	// (AI-assisted) What differed from the previous draw when the Vulkan pipeline changed (GSDeviceVK::
 	// BindDrawPipeline), and the pixel shader selector bits that changed most. GS thread, full diagnostics.
