@@ -291,26 +291,32 @@ void AudioStream::ReadFrames(SampleType* samples, u32 num_frames)
 	{
 		if (frames_to_read > 0)
 		{
-			// super basic resampler - spread the input samples evenly across the output samples. will sound like ass and have
-			// aliasing, but better than popping by inserting silence.
-			const u32 increment =
-				static_cast<u32>(65536.0f * (static_cast<float>(frames_to_read) / static_cast<float>(num_frames)));
-
-			SampleType* resample_ptr =
-				static_cast<SampleType*>(alloca(frames_to_read * m_output_channels * sizeof(SampleType)));
-			std::memcpy(resample_ptr, samples, frames_to_read * m_output_channels * sizeof(SampleType));
-
-			SampleType* out_ptr = samples;
-			const u32 copy_stride = sizeof(SampleType) * m_output_channels;
-			u32 resample_subpos = 0;
-			for (u32 i = 0; i < num_frames; i++)
+			// Expand a partial block in place. Walking backwards keeps both source
+			// frames intact and lets the last output frame reach the last input.
+			const u32 denominator = num_frames - 1;
+			const u32 step = frames_to_read - 1;
+			const float scale = 1.0f / static_cast<float>(denominator);
+			u32 source = step;
+			u32 remainder = 0;
+			for (u32 out = num_frames - 1; out > 0; --out)
 			{
-				std::memcpy(out_ptr, resample_ptr, copy_stride);
-				out_ptr += m_output_channels;
-
-				resample_subpos += increment;
-				resample_ptr += (resample_subpos >> 16) * m_output_channels;
-				resample_subpos %= 65536u;
+				const SampleType* left = samples + source * m_output_channels;
+				SampleType* dest = samples + out * m_output_channels;
+				if (remainder == 0)
+					std::copy_n(left, m_output_channels, dest);
+				else
+				{
+					const float fraction = static_cast<float>(remainder) * scale;
+					for (u32 ch = 0; ch < m_output_channels; ++ch)
+						dest[ch] = left[ch] + (left[ch + m_output_channels] - left[ch]) * fraction;
+				}
+				if (remainder < step)
+				{
+					--source;
+					remainder = denominator - (step - remainder);
+				}
+				else
+					remainder -= step;
 			}
 
 			LOG_UNDERRUN("Audio buffer underflow, resampled {} frames to {}", frames_to_read, num_frames);
