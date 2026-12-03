@@ -260,11 +260,15 @@ namespace PS4VKWorker
 				const uint64_t t0 = __rdtsc();
 				while (r != w)
 				{
-					Header* h = reinterpret_cast<Header*>(s_ring + (r % RingSize));
-					const uint32_t size = h->size;
-					if (h->exec)
-						h->exec(h + 1);
-					r += size;
+					// Release space in small batches. Always publish the tail before spinning or sleeping.
+					for (unsigned int count = 0; count < 8 && r != w; ++count)
+					{
+						Header* h = reinterpret_cast<Header*>(s_ring + (r % RingSize));
+						const uint32_t size = h->size;
+						if (h->exec)
+							h->exec(h + 1);
+						r += size;
+					}
 					s_read.store(r, std::memory_order_release);
 				}
 				Bump(st_busy_ticks, __rdtsc() - t0);
