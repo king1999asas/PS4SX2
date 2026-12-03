@@ -429,6 +429,9 @@ _mVUt void mVUcleanUp()
 	if (!vuIndex || !THREAD_VU1)
 	{
 		u32 cycles_passed = std::min(mVU.cycles, 3000) * EmuConfig.Speedhacks.EECycleSkip;
+#if defined(PCSX2_PS4_VM_BOOT)
+		cycles_passed = PS4EECycleSkip::Limit(cycles_passed, cpuRegs.cycle, cpuRegs.nextEventCycle);
+#endif
 		if (cycles_passed > 0)
 		{
 			s64 vu0_offset = VU0.cycle - cpuRegs.cycle;

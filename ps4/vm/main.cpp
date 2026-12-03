@@ -1699,6 +1699,10 @@ void VMHostPoll()
 					(unsigned long long)vkdev->GetCompletedFenceCounter(), (unsigned long long)vkdev->GetCurrentFenceCounter(),
 					vkdev->PS4HasDeferredFlip() ? 1 : 0);
 		}
+		if (PS4EECycleSkip::respect_event_deadline)
+			ProbeLog("EE cycle skip: limited_skips=%llu withheld_cycles=%llu (cumulative)\n",
+				static_cast<unsigned long long>(PS4EECycleSkip::limited_skips),
+				static_cast<unsigned long long>(PS4EECycleSkip::withheld_cycles));
 		PS4EEHotspots::LogInterval(interval);
 		PS4CPUSampler::LogInterval(interval);
 		PS4GSFrameSkip::LogInterval(interval);
@@ -2359,6 +2363,8 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 			std::fclose(file);
 		game_serial = serial;
 	}
+	PS4EECycleSkip::respect_event_deadline = game_serial == "SLES-55016" && ee_cycle_skip == 1;
+	PS4EECycleSkip::limited_skips = PS4EECycleSkip::withheld_cycles = 0;
 	const bool bee_car_sound_audit = game_serial == BeeCarMute::Serial;
 	const bool bee_car_mute = bee_car_sound_audit &&
 		std::find(enabled_patches.begin(), enabled_patches.end(), BeeCarMute::PatchName) != enabled_patches.end();

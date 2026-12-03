@@ -280,6 +280,29 @@ extern cachedTlbs_t cachedTlbs;
 static cpuRegisters& cpuRegs = _cpuRegistersPack.cpuRegs;
 static fpuRegisters& fpuRegs = _cpuRegistersPack.fpuRegs;
 
+#if defined(PCSX2_PS4_VM_BOOT)
+// Used on the EE thread, including VU cleanup when VU1 is not threaded.
+namespace PS4EECycleSkip
+{
+	inline bool respect_event_deadline = false;
+	inline u64 limited_skips = 0;
+	inline u64 withheld_cycles = 0;
+
+	inline u32 Limit(u32 requested, u64 cycle, u64 next_event)
+	{
+		if (!requested || !respect_event_deadline)
+			return requested;
+		const s64 remaining = static_cast<s64>(next_event - cycle);
+		if (remaining >= static_cast<s64>(requested))
+			return requested;
+		const u32 allowed = remaining > 0 ? static_cast<u32>(remaining) : 0;
+		++limited_skips;
+		withheld_cycles += requested - allowed;
+		return allowed;
+	}
+}
+#endif
+
 extern bool eeEventTestIsActive;
 
 void intUpdateCPUCycles();

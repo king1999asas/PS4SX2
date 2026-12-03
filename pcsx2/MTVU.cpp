@@ -911,9 +911,12 @@ void VU_Thread::ExecuteVU(u32 vu_addr, u32 vif_top, u32 vif_itop, u32 fbrst)
 	if (cycle_skip || !instant)
 	{
 		cycles = std::max(Get_vuCycles(), 4u);
-		const u32 skip_cycles = std::min(cycles, 3000u);
-		cpuRegs.cycle += skip_cycles * cycle_skip;
-		VU0.cycle += skip_cycles * cycle_skip;
+		u32 skip_cycles = std::min(cycles, 3000u) * cycle_skip;
+#if defined(PCSX2_PS4_VM_BOOT)
+		skip_cycles = PS4EECycleSkip::Limit(skip_cycles, cpuRegs.cycle, cpuRegs.nextEventCycle);
+#endif
+		cpuRegs.cycle += skip_cycles;
+		VU0.cycle += skip_cycles;
 	}
 	Get_MTVUChanges();
 
