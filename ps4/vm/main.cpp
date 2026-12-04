@@ -2130,6 +2130,110 @@ namespace BeeCarMute
 		{343362268, 0xc0200000, "Random_CityHornAmb"},
 	};
 	constexpr u32 Silent = 0xc2c00000; // -96.0f
+
+	// (AI-assisted) The volume change above did not silence them for good: the car code sets the volume of the
+	// engine loops itself. So the patch also blanks the sounds: the PS-ADPCM data of the engine, drift, scooter and
+	// horn samples (sample chunks: tag 0x26, then "PS2S", data size, pitch, rate, then the data), in all the level
+	// packs that have them. In every 16-byte block the predictor/shift byte and the 14 data bytes become 0 and the
+	// flags byte (loop start/end) is kept, so the voices still loop exactly as before, but play silence. A sample is
+	// only touched after its "PS2S" header was read with the expected size, and only sectors that look like
+	// PS-ADPCM. Found by scanning DATA.DAT of SLES-55016 (sound definition -> sample id -> sample chunk).
+	struct Sample
+	{
+		u32 data; // byte offset of the ADPCM data in the disc image
+		u32 size;
+		const char* name;
+	};
+	constexpr Sample Samples[] = {
+		{60786040u, 70528u, "Car_Drift_Lp01"},
+		{60856704u, 64512u, "BeeHiveCar_Drift_Lp01"},
+		{60921352u, 19392u, "Car_Drift_End01"},
+		{60940880u, 11072u, "Car_Drift_In01"},
+		{60952088u, 17408u, "CarEngine_Low"},
+		{61033216u, 12608u, "Horn01"},
+		{61045960u, 11008u, "Horn02"},
+		{61057104u, 21120u, "Horn03"},
+		{61337512u, 15680u, "BonusCar03_Lp"},
+		{61353328u, 12480u, "BonusCar05"},
+		{61365944u, 22592u, "BonusCar04"},
+		{61388672u, 11456u, "BonusCar02"},
+		{61400264u, 16512u, "BonusCar01"},
+		{61416912u, 25920u, "HonexCar01"},
+		{61442968u, 27392u, "HiveCar05"},
+		{61470496u, 37632u, "HiveCar04"},
+		{61508264u, 23744u, "HiveCar02"},
+		{61532144u, 11072u, "HiveCar01"},
+		{61543352u, 9152u, "CabCar"},
+		{61552640u, 17280u, "BeehiveScooter_End"},
+		{61570056u, 9984u, "BeehiveScooter_Lp"},
+		{61580176u, 14400u, "BeehiveScooter_Start"},
+		{61599968u, 9152u, "HiveCar03"},
+		{72466464u, 23744u, "HiveCar02 (rain level)"},
+	};
+	constexpr u32 SampleMagic = 0x53325350; // "PS2S"
+	enum class SampleState : u8
+	{
+		NotRead,
+		HeaderVerified,
+		Silenced,
+		HeaderMismatch,
+	};
+	static std::atomic<u8> s_sample_state[std::size(Samples)]{};
+	static std::atomic<u32> s_sample_sectors{0};
+	static std::atomic<u32> s_sample_rejected{0};
+
+	static void SampleHook(u8* buffer, u64 begin, u64 end, bool mute)
+	{
+		if (end <= Samples[0].data - 16 || begin >= std::end(Samples)[-1].data + std::end(Samples)[-1].size)
+			return;
+		for (size_t i = 0; i < std::size(Samples); ++i)
+		{
+			const Sample& sample = Samples[i];
+			std::atomic<u8>& state = s_sample_state[i];
+			const u64 header = static_cast<u64>(sample.data) - 16;
+			if (header >= begin && header + 16 <= end)
+			{
+				u32 magic, size;
+				std::memcpy(&magic, buffer + (header - begin), sizeof(magic));
+				std::memcpy(&size, buffer + (header - begin) + 4, sizeof(size));
+				if (magic != SampleMagic || size != sample.size)
+					state.store(static_cast<u8>(SampleState::HeaderMismatch), std::memory_order_relaxed);
+				else if (state.load(std::memory_order_relaxed) != static_cast<u8>(SampleState::Silenced))
+					state.store(static_cast<u8>(SampleState::HeaderVerified), std::memory_order_relaxed);
+			}
+			const u64 from = std::max<u64>(begin, sample.data);
+			const u64 to = std::min<u64>(end, static_cast<u64>(sample.data) + sample.size);
+			if (!mute || from >= to)
+				continue;
+			const u8 seen = state.load(std::memory_order_relaxed);
+			bool plausible = seen == static_cast<u8>(SampleState::HeaderVerified) || seen == static_cast<u8>(SampleState::Silenced);
+			for (u64 pos = from; pos < to && plausible; ++pos)
+			{
+				const u8 value = buffer[pos - begin];
+				const u64 block_byte = (pos - sample.data) & 15;
+				if (block_byte == 0)
+					plausible = (value >> 4) <= 4 && (value & 15) <= 12; // predictor 0-4, shift 0-12
+				else if (block_byte == 1)
+					plausible = value <= 7; // end / repeat / loop start flags
+			}
+			if (!plausible)
+			{
+				const u32 rejected = s_sample_rejected.fetch_add(1, std::memory_order_relaxed) + 1;
+				if (rejected <= 16)
+					ProbeLog("Bee Movie: car sample left as is: %s (header %s, sector at disc offset %llu)\n", sample.name,
+						seen == static_cast<u8>(SampleState::NotRead) ? "not read yet" :
+						seen == static_cast<u8>(SampleState::HeaderMismatch) ? "different" : "ok, data not ADPCM",
+						static_cast<unsigned long long>(begin));
+				continue;
+			}
+			for (u64 pos = from; pos < to; ++pos)
+				if (((pos - sample.data) & 15) != 1)
+					buffer[pos - begin] = 0;
+			s_sample_sectors.fetch_add(1, std::memory_order_relaxed);
+			if (state.exchange(static_cast<u8>(SampleState::Silenced), std::memory_order_relaxed) != static_cast<u8>(SampleState::Silenced))
+				ProbeLog("Bee Movie: car sample silenced: %s (disc offset %u, %u bytes)\n", sample.name, sample.data, sample.size);
+		}
+	}
 	enum class AuditState : u8
 	{
 		NotRead,
@@ -2152,6 +2256,10 @@ namespace BeeCarMute
 		s_unique_applied.store(0, std::memory_order_relaxed);
 		for (std::atomic<u8>& state : s_audit)
 			state.store(static_cast<u8>(AuditState::NotRead), std::memory_order_relaxed);
+		s_sample_sectors.store(0, std::memory_order_relaxed);
+		s_sample_rejected.store(0, std::memory_order_relaxed);
+		for (std::atomic<u8>& state : s_sample_state)
+			state.store(static_cast<u8>(SampleState::NotRead), std::memory_order_relaxed);
 	}
 
 	static void RecordMismatch(size_t index, AuditState state)
@@ -2164,6 +2272,7 @@ namespace BeeCarMute
 	{
 		const u64 begin = static_cast<u64>(lsn) * 2048;
 		const u64 end = begin + 2048;
+		SampleHook(buffer, begin, end, mute);
 		if (end <= Fixes[0].offset || begin > std::end(Fixes)[-1].offset)
 			return;
 		const Fix* fix = std::lower_bound(std::begin(Fixes), std::end(Fixes), begin,
@@ -2226,6 +2335,17 @@ namespace BeeCarMute
 			std::size(Fixes), s_unique_matched.load(std::memory_order_relaxed),
 			s_matched.load(std::memory_order_relaxed), s_unique_applied.load(std::memory_order_relaxed),
 			s_applied.load(std::memory_order_relaxed), not_read, wrong_tag, wrong_volume);
+		u32 samples_read = 0, samples_silenced = 0, samples_mismatch = 0;
+		for (const std::atomic<u8>& state : s_sample_state)
+		{
+			const SampleState value = static_cast<SampleState>(state.load(std::memory_order_relaxed));
+			samples_read += value != SampleState::NotRead;
+			samples_silenced += value == SampleState::Silenced;
+			samples_mismatch += value == SampleState::HeaderMismatch;
+		}
+		ProbeLog("Bee Movie: car samples=%zu read=%u silenced=%u header_mismatch=%u sectors_blanked=%u sectors_left=%u\n",
+			std::size(Samples), samples_read, samples_silenced, samples_mismatch,
+			s_sample_sectors.load(std::memory_order_relaxed), s_sample_rejected.load(std::memory_order_relaxed));
 		for (size_t i = 0; i < std::size(Fixes); ++i)
 		{
 			const AuditState state = static_cast<AuditState>(s_audit[i].load(std::memory_order_relaxed));

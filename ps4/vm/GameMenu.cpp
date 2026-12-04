@@ -935,8 +935,8 @@ namespace PS4GameMenu
 				"[Sonido: sin motores de coches]\n"
 				"author=PS4SX2\n"
 				"description=Silencia los motores (trafico, tu coche, moto y carreras), derrapes y bocinas, que se oian en las cinematicas y tapaban todo. Golpes, musica y voces siguen igual. Se aplica al iniciar el juego.\n"
-				"// No patch lines: PS4SX2 lowers those sounds to the game's own -96 dB silence\n"
-				"// as their data is read from the disc.\n",
+				"// No patch lines: PS4SX2 lowers those sounds to the game's own -96 dB silence and\n"
+				"// blanks the recorded engine, drift, scooter and horn sounds as the disc is read.\n",
 				"bundled-bee-carmute-v1"},
 		};
 		void InstallBundledPatches()
