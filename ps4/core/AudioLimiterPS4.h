@@ -33,8 +33,17 @@ namespace PS4AudioLimiter
 	// Scales the interleaved stereo block in place. Non-finite samples must already be zeroed.
 	inline void Process(State& state, float* samples, unsigned frames)
 	{
-		float peak = 0.0f;
-		for (unsigned i = 0; i < frames * 2; i++)
+		// Independent lanes let the PS4 compiler find four absolute peaks in parallel.
+		float peaks[4] = {};
+		const unsigned count = frames * 2;
+		unsigned i = 0;
+		for (; i < (count & ~3u); i += 4)
+		{
+			for (unsigned lane = 0; lane < 4; ++lane)
+				peaks[lane] = std::max(peaks[lane], std::fabs(samples[i + lane]));
+		}
+		float peak = std::max(std::max(peaks[0], peaks[1]), std::max(peaks[2], peaks[3]));
+		for (; i < count; ++i)
 			peak = std::max(peak, std::fabs(samples[i]));
 		const float needed = peak > Ceiling ? Ceiling / peak : 1.0f;
 		const float start = state.gain;
