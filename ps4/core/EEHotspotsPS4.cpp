@@ -141,12 +141,13 @@ namespace PS4EEHotspots
 			s_dumped[s_dumped_count++] = pc;
 			const u32 page = pc & ~4095U;
 			const u32 first = (pc & ~31U) - std::min(128U, (pc & ~31U) - page);
-			const u32 last = std::min(page + 4096, first + 512);
+			const u32 length = std::min(512U, 4096U - (first - page));
 			const auto mapping = vtlb_private::vtlbdata.vmap[first >> vtlb_private::VTLB_PAGE_BITS];
 			if (mapping.isHandler(first))
 				return;
-			for (u32 address = first; address + 32 <= last; address += 32)
+			for (u32 offset = 0; offset < length; offset += 32)
 			{
+				const u32 address = first + offset;
 				u32 words[8];
 				std::memcpy(words, reinterpret_cast<const void*>(mapping.assumePtr(address)), sizeof(words));
 				ProbeLog("EE hotspot code: pc=%08x at=%08x %08x %08x %08x %08x %08x %08x %08x %08x\n", pc, address,
