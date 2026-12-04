@@ -110,6 +110,12 @@ static __fi void OrbisTidException(u32 bd)
 #if defined(PCSX2_PS4_VM_BOOT)
 	t.ex_yield = t.yield_pending;
 	t.yield_pending = false;
+	// An unrelated or unmatched exception breaks the sequence of idle yields.
+	if (!t.ex_yield || t.ex_seq == 0)
+	{
+		t.yield_ret_valid = false;
+		t.streak_count = 0;
+	}
 	t.ex_cycle = cpuRegs.cycle;
 	t.ex_short = t.ex_yield && t.yield_ret_valid && cpuRegs.pc + 4 == t.yield_pc && t.ex_cycle >= t.yield_cycle &&
 	             t.ex_cycle - t.yield_cycle < YieldSpinCycles;
