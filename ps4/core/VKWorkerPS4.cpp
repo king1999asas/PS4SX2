@@ -251,9 +251,11 @@ namespace PS4VKWorker
 				uint64_t w = s_write.load(std::memory_order_acquire);
 				if (r == w)
 				{
-					// Spin ~0.1 ms (draws come every few tens of microseconds), then sleep.
+					// Spin ~0.5 ms, then sleep. With 0.1 ms the worker slept ~900 times a second in Bee Movie's heavy
+					// scene, and every wake-up is a semaphore post (a kernel call) on the GS thread. This core is
+					// otherwise idle: the audio thread on it keeps priority.
 					const uint64_t spin_start = __rdtsc();
-					while ((w = s_write.load(std::memory_order_acquire)) == r && __rdtsc() - spin_start < 160000)
+					while ((w = s_write.load(std::memory_order_acquire)) == r && __rdtsc() - spin_start < 800000)
 						_mm_pause();
 					if (w == r)
 					{

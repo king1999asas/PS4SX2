@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "GS/Renderers/HW/GSRendererHW.h"
+#include <algorithm>
 #include "GS/Renderers/HW/GSTextureReplacements.h"
 #include "GS/GSGL.h"
 #include "GS/GSPerfMon.h"
@@ -2828,6 +2829,58 @@ void GSRendererHW::OrbisDecalFixVerts()
 #define ORBIS_SEC_END(n) do { if (s_orbis_drawprof) [[unlikely]] { const unsigned long long orbis_e = __builtin_ia32_rdtsc(); \
 	g_orbis_sec[n] += orbis_e - g_orbis_t0; g_orbis_mark[n] = orbis_e; g_orbis_d[n] = orbis_e - g_orbis_t0; } } while (0)
 #define ORBIS_M2(n) do { if (s_orbis_drawprof) [[unlikely]] g_orbis_m2[n] = __builtin_ia32_rdtsc(); } while (0)
+#if defined(PCSX2_PS4_VM_BOOT)
+// (AI-assisted) Time map of Draw() and DrawPrims(), with full diagnostics only: each PS4_MARK() adds the time since
+// the previous mark of the same draw to its own slot (labelled with its source line), so the slots add up to the
+// whole draw; the last slot (L0) takes the time from the last mark to the end of Draw(). Printed with [hwprof].
+static constexpr int PS4_MARK_SLOTS = 192;
+static unsigned long long g_ps4_mark_ticks[PS4_MARK_SLOTS], g_ps4_mark_hits[PS4_MARK_SLOTS], g_ps4_mark_last;
+static unsigned g_ps4_mark_line[PS4_MARK_SLOTS];
+enum : int { PS4_MARK_BASE = __COUNTER__ };
+static inline void PS4MarkHit(int id, unsigned line)
+{
+	if (!s_orbis_drawprof || id < 0 || id >= PS4_MARK_SLOTS) [[likely]]
+		return;
+	const unsigned long long t = __builtin_ia32_rdtsc();
+	g_ps4_mark_ticks[id] += t - g_ps4_mark_last;
+	g_ps4_mark_hits[id]++;
+	g_ps4_mark_line[id] = line;
+	g_ps4_mark_last = t;
+}
+#define PS4_MARK() PS4MarkHit(__COUNTER__ - PS4_MARK_BASE - 1, __LINE__)
+static void PS4PrintDrawMarks(unsigned long long draws)
+{
+	int order[PS4_MARK_SLOTS];
+	int n = 0;
+	for (int i = 0; i < PS4_MARK_SLOTS; i++)
+		if (g_ps4_mark_hits[i])
+			order[n++] = i;
+	std::sort(order, order + n, [](int a, int b) { return g_ps4_mark_ticks[a] > g_ps4_mark_ticks[b]; });
+	char line[1024];
+	int len = 0;
+	int printed = 0;
+	for (int k = 0; k < n && printed < 50; k++)
+	{
+		const int i = order[k];
+		const double us = g_ps4_mark_ticks[i] / 1596.0 / static_cast<double>(draws);
+		if (us < 0.05)
+			break;
+		len += std::snprintf(line + len, sizeof(line) - len, " L%u=%.2f/%.0f%%", g_ps4_mark_line[i], us,
+			100.0 * g_ps4_mark_hits[i] / static_cast<double>(draws));
+		if (++printed % 10 == 0)
+		{
+			printf("[drawmark] us_per_draw/share_of_draws (L = line where the timed stretch ends, L0 = end of Draw):%s\n", line);
+			len = 0;
+		}
+	}
+	if (len)
+		printf("[drawmark] us_per_draw/share_of_draws (L = line where the timed stretch ends, L0 = end of Draw):%s\n", line);
+	for (int i = 0; i < PS4_MARK_SLOTS; i++)
+		g_ps4_mark_ticks[i] = g_ps4_mark_hits[i] = 0;
+}
+#else
+#define PS4_MARK() do {} while (0)
+#endif
 unsigned long long g_orbis_t0, g_orbis_sec[5], g_orbis_read_ticks, g_orbis_read_n, g_orbis_draw_max, g_orbis_draw_slow;
 unsigned long long g_orbis_hwdraw_ticks, g_orbis_hwdraw_n, g_orbis_renderhw_ticks, g_orbis_renderhw_n;
 struct OrbisHwDrawTimer
@@ -2839,6 +2892,9 @@ struct OrbisHwDrawTimer
 		if (!s_orbis_drawprof) [[likely]]
 			return 0;
 		g_orbis_draw_t0 = __builtin_ia32_rdtsc();
+#if defined(PCSX2_PS4_VM_BOOT)
+		g_ps4_mark_last = g_orbis_draw_t0;
+#endif
 		g_orbis_mark[0] = g_orbis_mark[1] = g_orbis_mark[2] = g_orbis_mark[3] = g_orbis_mark[4] = 0;
 		g_orbis_m2[0] = g_orbis_m2[1] = g_orbis_m2[2] = g_orbis_m2[3] = g_orbis_m2[4] = g_orbis_m2[5] = 0;
 		g_orbis_d[0] = g_orbis_d[1] = g_orbis_d[2] = g_orbis_d[3] = g_orbis_d[4] = 0;
@@ -2848,6 +2904,9 @@ struct OrbisHwDrawTimer
 	{
 		if (!s_orbis_drawprof) // vk-285-85
 			return;
+#if defined(PCSX2_PS4_VM_BOOT)
+		PS4MarkHit(PS4_MARK_SLOTS - 1, 0);
+#endif
 		{
 			const unsigned long long end = ORBIS_TSC();
 			if (g_orbis_mark[3] && g_orbis_mark[0] && g_orbis_mark[1] && g_orbis_mark[4])
@@ -2916,6 +2975,9 @@ struct OrbisHwDrawTimer
 				for (auto& v : g_orbis_gap) v = 0;
 				g_orbis_gap_n = g_orbis_early_n = g_orbis_early_ticks = 0;
 			}
+#if defined(PCSX2_PS4_VM_BOOT)
+			PS4PrintDrawMarks(20000);
+#endif
 			for (auto& v : g_orbis_sec) v = 0;
 			g_orbis_hwdraw_ticks = g_orbis_renderhw_ticks = g_orbis_renderhw_n = 0;
 		}
@@ -2961,6 +3023,7 @@ void GSRendererHW::Draw()
 	m_cached_ctx.ZBUF = context->ZBUF;
 
 ORBIS_M2(0);
+	PS4_MARK();
 	if (IsBadFrame())
 	{
 		GL_INS("HW: Warning skipping a draw call (%lld)", s_n);
@@ -3109,6 +3172,7 @@ ORBIS_M2(0);
 		m_last_channel_shuffle_end_block = 0xffff;
 	}
 
+	PS4_MARK();
 	m_last_rt = nullptr;
 	m_channel_shuffle_width = 0;
 	m_full_screen_shuffle = false;
@@ -3144,6 +3208,7 @@ ORBIS_M2(0);
 	// skip alpha test if possible
 	// Note: do it first so we know if frame/depth writes are masked
 	u32 fm = m_cached_ctx.FRAME.FBMSK;
+	PS4_MARK();
 	u32 zm = (m_cached_ctx.ZBUF.ZMSK || m_cached_ctx.TEST.ZTE == 0 ||
 	             (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ZTST_NEVER && m_cached_ctx.TEST.AFAIL != AFAIL_ZB_ONLY)) ?
 	             0xffffffffu :
@@ -3152,6 +3217,7 @@ ORBIS_M2(0);
 
 	// Note required to compute TryAlphaTest below. So do it now.
 	const GSLocalMemory::psm_t& tex_psm = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM];
+	PS4_MARK();
 	if (PRIM->TME && tex_psm.pal > 0)
 	{
 		m_mem.m_clut.Read32(m_cached_ctx.TEX0, m_cached_ctx.TEXA);
@@ -3203,6 +3269,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	m_cached_ctx.FRAME.FBMSK = fm;
 	m_cached_ctx.ZBUF.ZMSK = zm != 0;
 
@@ -3213,6 +3280,7 @@ ORBIS_M2(0);
 	// 3/ 50cents really draws (0,0,0,128) color and a (0) 24 bits depth
 	// Note: FF DoC has both buffer at same location but disable the depth test (write?) with ZTE = 0
 	bool no_rt = (!m_cached_ctx.TEST.DATE && !IsRTWritten());
+	PS4_MARK();
 	const bool all_depth_tests_pass = IsDepthAlwaysPassing();
 	bool no_ds = (zm != 0 && all_depth_tests_pass) ||
 	             // No color or Z being written.
@@ -3227,6 +3295,7 @@ ORBIS_M2(0);
 		m_cached_ctx.TEST.ZTST = ZTST_ALWAYS;
 	}
 
+	PS4_MARK();
 	if (no_rt && no_ds)
 	{
 		GL_CACHE("HW: Skipping draw with no color nor depth output.");
@@ -3236,6 +3305,7 @@ ORBIS_M2(0);
 	// I hate that I have to do this, but some games (like Pac-Man World Rally) troll us by causing a flush with degenerate triangles, so we don't have all available information about the next draw.
 	// So we have to check when the next draw happens if our frame has changed or if it's become recursive.
 	const bool has_colclip_texture = g_gs_device->GetColorClipTexture() != nullptr;
+	PS4_MARK();
 	if (!no_rt && has_colclip_texture && (m_conf.colclip_frame.FBP != m_cached_ctx.FRAME.FBP || (PRIM->TME && m_conf.colclip_frame.Block() == m_cached_ctx.TEX0.TBP0)))
 	{
 		GIFRegTEX0 FRAME;
@@ -3267,6 +3337,7 @@ ORBIS_M2(0);
 	}
 
 	ORBIS_M2(3);
+	PS4_MARK();
 	const bool draw_sprite_tex = PRIM->TME && (m_vt.m_primclass == GS_SPRITE_CLASS);
 
 	// GS doesn't fill the right or bottom edges of sprites/triangles, and for a pixel to be shaded, the vertex
@@ -3285,6 +3356,7 @@ ORBIS_M2(0);
 	//                                |        0.5,2.5 |        1-2 |    2 |
 	//                                --------------------------------------
 	ORBIS_M2(4);
+	PS4_MARK();
 	m_r = GSVector4i((m_vt.m_min.p.upld(m_vt.m_max.p) + GSVector4::cxpr(0.4f)).round<Round_NearestInt>());
 	m_r = m_r.blend8(m_r + GSVector4i::cxpr(0, 0, 1, 1), (m_r.xyxy() == m_r.zwzw()));
 	m_r_no_scissor = m_r;
@@ -3297,6 +3369,7 @@ ORBIS_M2(0);
 		return;
 	}
 
+	PS4_MARK();
 	m_process_texture = PRIM->TME && !(NeedsBlending() && m_context->ALPHA.IsBlack() && !m_cached_ctx.TEX0.TCC) && !(no_rt && (!m_cached_ctx.TEST.ATE || m_cached_ctx.TEST.ATST <= ATST_ALWAYS));
 
 	// We trigger the sw prim render here super early, to avoid creating superfluous render targets.
@@ -3309,6 +3382,7 @@ ORBIS_M2(0);
 
 	// We want to fix up the context if we're doing a double half clear, regardless of whether we do the CPU fill.
 	const ClearType is_possible_mem_clear = IsConstantDirectWriteMemClear();
+	PS4_MARK();
 	if (!GSConfig.UserHacks_DisableSafeFeatures && is_possible_mem_clear)
 	{
 		if (!DetectStripedDoubleClear(no_rt, no_ds))
@@ -3316,12 +3390,15 @@ ORBIS_M2(0);
 				DetectRedundantBufferClear(no_rt, no_ds, fm_mask);
 	}
 
+	PS4_MARK();
 	CalculatePrimitiveCoversWithoutGaps();
 
+	PS4_MARK();
 	const bool not_writing_to_all = (m_primitive_covers_without_gaps != NoGapsType::FullCover || AreAnyPixelsDiscarded() || !all_depth_tests_pass);
 	bool preserve_depth =
 		not_writing_to_all || (!no_ds && (!all_depth_tests_pass || !m_cached_ctx.DepthWrite() || m_cached_ctx.TEST.ATE));
 
+	PS4_MARK();
 	const u32 frame_end_bp = GSLocalMemory::GetUnwrappedEndBlockAddress(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
 
 	// This is a first pass, but it could be disabled further down.
@@ -3336,6 +3413,7 @@ ORBIS_M2(0);
 
 	// SW CLUT Render enable.
 	bool force_preload = GSConfig.PreloadFrameWithGSData;
+	PS4_MARK();
 	if (GSConfig.UserHacks_CPUCLUTRender > 0 || GSConfig.UserHacks_GPUTargetCLUTMode != GSGPUTargetCLUTMode::Disabled)
 	{
 		const CLUTDrawTestResult result = (GSConfig.UserHacks_CPUCLUTRender == 2) ? PossibleCLUTDrawAggressive() : PossibleCLUTDraw();
@@ -3358,6 +3436,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (!m_channel_shuffle && m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0 &&
 		IsPossibleChannelShuffle())
 	{
@@ -3379,11 +3458,13 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	m_using_temp_z = false;
 
 	// Fix up the state if we are the middle of a split (multi-draw) texture shuffle.
 	FixSplitTextureShuffleState();
 
+	PS4_MARK();
 	if (!GSConfig.UserHacks_DisableSafeFeatures && is_possible_mem_clear)
 	{
 		GL_INS("HW: WARNING: Possible mem clear.");
@@ -3558,6 +3639,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	GIFRegTEX0 TEX0 = {};
 	GSTextureCache::Source* src = nullptr;
 	TextureMinMaxResult tmm;
@@ -3567,6 +3649,7 @@ ORBIS_M2(0);
 	if (m_process_texture)
 	{
 		GIFRegCLAMP MIP_CLAMP = m_cached_ctx.CLAMP;
+		PS4_MARK();
 		GSVector2i hash_lod_range(0, 0);
 		m_lod = GSVector2i(0, 0);
 
@@ -3652,12 +3735,14 @@ ORBIS_M2(0);
 			TEX0 = m_cached_ctx.TEX0;
 		}
 
+		PS4_MARK();
 		{ ORBIS_SEC_BEGIN(); tmm = GetTextureMinMax(TEX0, MIP_CLAMP, m_vt.IsLinear(), false); ORBIS_SEC_END(3); }
 
 		// Snowblind games set TW/TH to 1024, and use UVs for smaller textures inside that.
 		// Such textures usually contain junk in local memory, so try to make them smaller based on UVs.
 		// We can only do this for UVs, because ST repeat won't be correct.
 
+		PS4_MARK();
 		if (GSConfig.UserHacks_EstimateTextureRegion && // enabled
 			(PRIM->FST || (MIP_CLAMP.WMS == CLAMP_CLAMP && MIP_CLAMP.WMT == CLAMP_CLAMP)) && // UV or ST with clamp
 			TEX0.TW >= 9 && TEX0.TH >= 9 && // 512x512
@@ -3677,6 +3762,7 @@ ORBIS_M2(0);
 				MIP_CLAMP.MAXV + 1);
 		}
 
+		PS4_MARK();
 		GIFRegTEX0 FRAME_TEX0;
 		bool shuffle_target = false;
 		const u32 page_alignment = GSLocalMemory::IsPageAlignedMasked(m_cached_ctx.TEX0.PSM, m_r);
@@ -3754,6 +3840,7 @@ ORBIS_M2(0);
 			}
 		}
 		const bool is_possible_channel_shuffle = IsPossibleChannelShuffle();
+		PS4_MARK();
 		possible_shuffle = !no_rt && (((shuffle_target /*&& GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16*/) /*|| (m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0 && ((m_cached_ctx.TEX0.PSM & 0x6) || m_cached_ctx.FRAME.PSM != m_cached_ctx.TEX0.PSM))*/) || is_possible_channel_shuffle);
 		const u32 channel_shuffle_targets = is_possible_channel_shuffle ? EmulateChannelShuffle(nullptr, true) : ChannelFetch_NONE;
 		const bool need_aem_color = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp <= 24 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pal == 0 && ((NeedsBlending() && m_context->ALPHA.C == 0) || IsDiscardingDstAlpha()) && m_cached_ctx.TEXA.AEM;
@@ -3774,10 +3861,12 @@ ORBIS_M2(0);
 		}
 		else
 		{
+			PS4_MARK();
 			{ ORBIS_SEC_BEGIN(); src = tex_psm.depth ? g_texture_cache->LookupDepthSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha)
 			                    : g_texture_cache->LookupSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, (GSConfig.HWMipmap || GSConfig.TriFilter == TriFiltering::Forced) ? &hash_lod_range : nullptr,
 			                         possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha); ORBIS_SEC_END(0); }
 
+			PS4_MARK();
 			if (!src) [[unlikely]]
 			{
 				GL_INS("HW: ERROR: Source lookup failed, skipping.");
@@ -3854,6 +3943,7 @@ ORBIS_M2(0);
 	// causing the buffer to expand to around 0x1400, which makes a later framebuffer at 0x1180 to fail to be created correctly.
 	// We can cheese this by checking if the Z is masked and the resultant colour is going to be black anyway.
 	const bool output_black = NeedsBlending() && ((m_context->ALPHA.A == 1 && m_context->ALPHA.D > 1) || (m_context->ALPHA.IsBlack() && m_context->ALPHA.D != 1)) && m_draw_env->COLCLAMP.CLAMP == 1;
+	PS4_MARK();
 	const bool can_expand = !(m_cached_ctx.ZBUF.ZMSK && output_black);
 
 	// Estimate size based on the scissor rectangle and height cache.
@@ -3863,11 +3953,14 @@ ORBIS_M2(0);
 	// Ensure draw rect is clamped to framebuffer size. Necessary for updating valid area.
 	const GSVector4i unclamped_draw_rect = m_r;
 
+	PS4_MARK();
 	float target_scale = GetTextureScaleFactor();
 	bool scaled_copy = false;
+	PS4_MARK();
 	int scale_draw = IsScalingDraw(src, m_primitive_covers_without_gaps != NoGapsType::GapsFound);
 	m_downscale_source = false;
 
+	PS4_MARK();
 	if (GSConfig.UserHacks_NativeScaling != GSNativeScaling::Off)
 	{
 		if (target_scale > 1.0f && scale_draw > 0)
@@ -3903,6 +3996,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (IsPossibleChannelShuffle() && src && src->m_from_target && src->m_from_target->GetScale() != target_scale)
 	{
 		target_scale = src->m_from_target->GetScale();
@@ -3917,6 +4011,7 @@ ORBIS_M2(0);
 		target_scale = 1.0f;
 	}
 
+	PS4_MARK();
 	if (!m_process_texture && tex_is_rt)
 	{
 		tex_is_rt = (m_process_texture && m_cached_ctx.TEX0.TBP0 >= m_cached_ctx.FRAME.Block() &&
@@ -3928,6 +4023,7 @@ ORBIS_M2(0);
 		preserve_rt_color = preserve_rt_rgb || preserve_rt_alpha;
 	}
 
+	PS4_MARK();
 	GSTextureCache::Target* rt = nullptr;
 	GIFRegTEX0 FRAME_TEX0;
 	const GSLocalMemory::psm_t& frame_psm = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM];
@@ -3939,18 +4035,22 @@ ORBIS_M2(0);
 	GIFRegTEX0 ZBUF_TEX0;
 	ZBUF_TEX0.U64 = 0;
 
+	PS4_MARK();
 	if (!no_ds)
 	{
 		ZBUF_TEX0.TBP0 = m_cached_ctx.ZBUF.Block();
 		ZBUF_TEX0.TBW = m_cached_ctx.FRAME.FBW;
 		ZBUF_TEX0.PSM = m_cached_ctx.ZBUF.PSM;
 
+		PS4_MARK();
 		{ ORBIS_SEC_BEGIN(); ds = g_texture_cache->LookupDrawTarget(ZBUF_TEX0, t_size, target_scale, GSTextureCache::DepthStencil,
 			m_cached_ctx.DepthWrite(), 0, force_preload, preserve_depth, preserve_depth, unclamped_draw_rect, IsPossibleChannelShuffle(), is_possible_mem_clear && ZBUF_TEX0.TBP0 != m_cached_ctx.FRAME.Block(), !no_rt,
 			src, nullptr, -1); ORBIS_SEC_END(2); }
 
+		PS4_MARK();
 		ZBUF_TEX0.TBW = m_channel_shuffle ? src->m_from_target_TEX0.TBW : m_cached_ctx.FRAME.FBW;
 
+		PS4_MARK();
 		if (!ds && m_cached_ctx.FRAME.FBP != m_cached_ctx.ZBUF.ZBP)
 		{
 			ds = g_texture_cache->CreateTarget(ZBUF_TEX0, t_size, GetValidSize(src, possible_shuffle), target_scale, GSTextureCache::DepthStencil,
@@ -4004,6 +4104,7 @@ ORBIS_M2(0);
 			}
 		}
 
+		PS4_MARK();
 		if (no_rt && ds && ds->m_TEX0.TBP0 != m_cached_ctx.ZBUF.Block())
 		{
 			const GSLocalMemory::psm_t& zbuf_psm = GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM];
@@ -4144,6 +4245,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (!no_rt)
 	{
 		possible_shuffle |= draw_sprite_tex && m_process_texture && m_primitive_covers_without_gaps != NoGapsType::FullCover &&
@@ -4152,6 +4254,7 @@ ORBIS_M2(0);
 		                      GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16) ||
 		                     IsPossibleChannelShuffle());
 
+		PS4_MARK();
 		const bool possible_horizontal_texture_shuffle = possible_shuffle && src && src->m_from_target && m_r.w <= src->m_from_target->m_valid.w && m_r.z > src->m_from_target->m_valid.z && m_cached_ctx.FRAME.FBW > src->m_from_target_TEX0.TBW;
 
 		// FBW is going to be wrong for channel shuffling into a new target, so take it from the source.
@@ -4164,6 +4267,7 @@ ORBIS_M2(0);
 		if (!possible_shuffle && m_split_texture_shuffle_pages == 0)
 			m_r = m_r.rintersect(t_size_rect);
 
+		PS4_MARK();
 		GSVector4i lookup_rect = unclamped_draw_rect;
 		// Do the lookup with the real format on a shuffle, if possible.
 		if (possible_shuffle && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 && GSLocalMemory ::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16)
@@ -4201,16 +4305,19 @@ ORBIS_M2(0);
 		// (very close to 1024x1024, but apparently the GS rounds down..). So, catch that here, we don't want to
 		// create that target, because the clear isn't black, it'll hang around and never get invalidated.
 		const bool is_large_rect = (t_size.y >= t_size.x) && m_r.w >= 1023 && m_primitive_covers_without_gaps == NoGapsType::FullCover;
+		PS4_MARK();
 		const bool is_clear = is_possible_mem_clear && is_large_rect;
 
 		// Preserve downscaled target when copying directly from a downscaled target, or it's a normal draw using a downscaled target. Clears that are drawing to the target can also preserve size.
 		// Of course if this size is different (in width) or this is a shuffle happening, this will be bypassed.
 		const bool preserve_downscale_draw = (GSConfig.UserHacks_NativeScaling != GSNativeScaling::Off && ((std::abs(scale_draw) == 1 && !scaled_copy) || (scale_draw == 0 && src && src->m_from_target && src->m_from_target->m_downscaled))) || is_possible_mem_clear == ClearType::ClearWithDraw;
 
+		PS4_MARK();
 		{ ORBIS_SEC_BEGIN(); rt = g_texture_cache->LookupDrawTarget(FRAME_TEX0, t_size, ((src && src->m_scale != 1) && (GSConfig.UserHacks_NativeScaling == GSNativeScaling::Normal || GSConfig.UserHacks_NativeScaling == GSNativeScaling::NormalUpscaled) && !possible_shuffle) ? GetTextureScaleFactor() : target_scale, GSTextureCache::RenderTarget, true,
 			fm, force_preload, preserve_rt_rgb, preserve_rt_alpha, lookup_rect, possible_shuffle, is_possible_mem_clear && FRAME_TEX0.TBP0 != m_cached_ctx.ZBUF.Block(),
 			GSConfig.UserHacks_NativeScaling != GSNativeScaling::Off && preserve_downscale_draw && is_possible_mem_clear != ClearType::NormalClear, src, ds, (no_ds || !ds) ? -1 : (m_cached_ctx.ZBUF.Block() - ds->m_TEX0.TBP0)); ORBIS_SEC_END(1); }
 
+		PS4_MARK();
 		// Draw skipped because it was a clear and there was no target.
 		if (!rt)
 		{
@@ -4548,6 +4655,7 @@ ORBIS_M2(0);
 			}
 		}
 
+		PS4_MARK();
 		if (src && src->m_from_target && src->m_target_direct && src->m_from_target == rt)
 		{
 			src->m_texture = rt->m_texture;
@@ -4557,6 +4665,7 @@ ORBIS_M2(0);
 
 		target_scale = rt->GetScale();
 
+		PS4_MARK();
 		if (ds && ds->m_scale != target_scale)
 		{
 			const GSVector2i unscaled_size(ds->m_unscaled_size.x, ds->m_unscaled_size.y);
@@ -4571,6 +4680,7 @@ ORBIS_M2(0);
 		preserve_rt_alpha |= (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].trbpp == 24 && rt->HasValidAlpha());
 		preserve_rt_color = preserve_rt_rgb || preserve_rt_alpha;
 
+		PS4_MARK();
 		if (m_channel_shuffle)
 		{
 			m_last_channel_shuffle_tbp = src->m_TEX0.TBP0;
@@ -4586,14 +4696,17 @@ ORBIS_M2(0);
 	if (!no_ds && !ds)
 	{
 		ZBUF_TEX0.U64 = 0;
+		PS4_MARK();
 		ZBUF_TEX0.TBP0 = m_cached_ctx.ZBUF.Block();
 		ZBUF_TEX0.TBW = m_cached_ctx.FRAME.FBW;
 		ZBUF_TEX0.PSM = m_cached_ctx.ZBUF.PSM;
 
+		PS4_MARK();
 		{ ORBIS_SEC_BEGIN(); ds = g_texture_cache->LookupDrawTarget(ZBUF_TEX0, t_size, target_scale, GSTextureCache::DepthStencil,
 			m_cached_ctx.DepthWrite(), 0, force_preload, preserve_depth, preserve_depth, unclamped_draw_rect, IsPossibleChannelShuffle(), is_possible_mem_clear && ZBUF_TEX0.TBP0 != m_cached_ctx.FRAME.Block(), false,
 			src, nullptr, -1); ORBIS_SEC_END(2); }
 
+		PS4_MARK();
 		ZBUF_TEX0.TBW = m_channel_shuffle ? src->m_from_target_TEX0.TBW : m_cached_ctx.FRAME.FBW;
 
 		// This should never happen, but just to be safe..
@@ -4654,10 +4767,12 @@ ORBIS_M2(0);
 	// Second pass texture shuffle detection using RT and source.
 	DetectTextureShuffleSecondPass(rt, src);
 
+	PS4_MARK();
 	if (m_process_texture)
 	{
 		GIFRegCLAMP MIP_CLAMP = m_cached_ctx.CLAMP;
 
+		PS4_MARK();
 		if (rt)
 		{
 			if (m_texture_shuffle)
@@ -4675,6 +4790,7 @@ ORBIS_M2(0);
 			}
 		}
 
+		PS4_MARK();
 		if ((src->m_target || (m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0)) && IsPossibleChannelShuffle())
 		{
 			if (!src->m_target)
@@ -4733,6 +4849,7 @@ ORBIS_M2(0);
 			m_cached_ctx.CLAMP.WMT = CLAMP_CLAMP;
 #endif
 		const int tw = 1 << TEX0.TW;
+		PS4_MARK();
 		const int th = 1 << TEX0.TH;
 		const bool is_shuffle = m_channel_shuffle || m_texture_shuffle;
 
@@ -4741,6 +4858,7 @@ ORBIS_M2(0);
 		// But the game could issue reads that wrap to valid areas, so move wrapping to the shader if wrapping is used
 		const GSVector2i unscaled_size = src->m_target ? src->GetRegionSize() : src->GetUnscaledSize();
 
+		PS4_MARK();
 		if (!is_shuffle && m_cached_ctx.CLAMP.WMS == CLAMP_REPEAT && (tmm.uses_boundary & TextureMinMaxResult::USES_BOUNDARY_U) && unscaled_size.x != tw)
 		{
 			// Our shader-emulated region repeat doesn't upscale :(
@@ -4809,6 +4927,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (rt)
 	{
 		// Be sure texture shuffle detection is properly propagated
@@ -4826,6 +4945,7 @@ ORBIS_M2(0);
 	// Some texture shuffles can be to new targets (or reused ones) so they may need their valid rects adjusting.
 	const bool can_update_size = !is_possible_mem_clear && !m_texture_shuffle && !m_channel_shuffle;
 
+	PS4_MARK();
 	if (!m_texture_shuffle && !m_channel_shuffle)
 	{
 		// Try to turn blits in to single sprites, saves upscaling problems when striped clears/blits.
@@ -4864,8 +4984,10 @@ ORBIS_M2(0);
 			}
 		}
 
+		PS4_MARK();
 		const bool blending_cd = NeedsBlending() && !m_context->ALPHA.IsOpaque();
 		bool valid_width_change = false;
+		PS4_MARK();
 		if (rt && ((!is_possible_mem_clear || blending_cd) || rt->m_TEX0.PSM != FRAME_TEX0.PSM) && !m_in_target_draw)
 		{
 			const u32 frame_mask = (m_cached_ctx.FRAME.FBMSK & frame_psm.fmsk);
@@ -4893,6 +5015,7 @@ ORBIS_M2(0);
 			}
 		}
 
+		PS4_MARK();
 		if (ds && (!is_possible_mem_clear || ds->m_TEX0.PSM != ZBUF_TEX0.PSM || (rt && ds->m_TEX0.TBW != rt->m_TEX0.TBW)) && !m_in_target_draw)
 		{
 			if (ZBUF_TEX0.TBW != 1 || (m_r.width() > frame_psm.pgs.x || m_r.height() > frame_psm.pgs.y) || (scale_draw == 1 && !scaled_copy))
@@ -4908,6 +5031,7 @@ ORBIS_M2(0);
 			}
 		}
 
+		PS4_MARK();
 		if (rt)
 			g_texture_cache->CombineAlignedInsideTargets(rt, src);
 		if (ds)
@@ -4933,9 +5057,11 @@ ORBIS_M2(0);
 	// Figure out which channels we're writing.
 	if (rt)
 		rt->UpdateValidChannels(rt->m_TEX0.PSM, m_texture_shuffle ? GetEffectiveTextureShuffleFbmsk() : fm);
+	PS4_MARK();
 	if (ds)
 		ds->UpdateValidChannels(ZBUF_TEX0.PSM, zm);
 
+	PS4_MARK();
 	const GSVector2i resolution = PCRTCDisplays.GetResolution();
 	GSTextureCache::Target* old_rt = nullptr;
 	GSTextureCache::Target* old_ds = nullptr;
@@ -4944,6 +5070,7 @@ ORBIS_M2(0);
 	if (!(m_cached_ctx.TEST.DATE && m_cached_ctx.TEST.DATM))
 	{
 		GSVector2i new_size = t_size;
+		PS4_MARK();
 		GSVector4i update_rect = m_r;
 		const GIFRegTEX0& draw_TEX0 = rt ? rt->m_TEX0 : ds->m_TEX0;
 		const int buffer_width = std::max(draw_TEX0.TBW, 1U) * 64;
@@ -5001,12 +5128,14 @@ ORBIS_M2(0);
 		// Limit new size to 2048, the GS can't address more than this so may avoid some bugs/crashes.
 		GSVector2i ds_size = m_using_temp_z ? GSVector2i(g_texture_cache->GetTemporaryZ()->GetSize() / ds->m_scale) : (ds ? ds->m_unscaled_size : GSVector2i(0,0));
 
+		PS4_MARK();
 		const int new_w = std::min(2048, std::max(new_size.x, std::max(rt ? rt->m_unscaled_size.x : 0, ds ? ds_size.x : 0)));
 		const int new_h = std::min(2048, std::max(new_size.y, std::max(rt ? rt->m_unscaled_size.y : 0, ds ? ds_size.y : 0)));
 
 		const bool full_cover_clear = is_possible_mem_clear && GSLocalMemory::IsPageAligned(m_cached_ctx.FRAME.PSM, m_r) && m_r.x == 0 && m_r.y == 0 && !preserve_rt_rgb &&
 									  !IsPageCopy() && m_r.width() == (m_cached_ctx.FRAME.FBW * 64);
 
+		PS4_MARK();
 		if (rt)
 		{
 			const u32 old_end_block = rt->m_end_block;
@@ -5188,6 +5317,7 @@ ORBIS_M2(0);
 	{
 		// RT and DS sizes need to match, even if we're not doing any resizing.
 		const int new_w = std::max(rt ? rt->m_unscaled_size.x : 0, ds ? ds->m_unscaled_size.x : 0);
+		PS4_MARK();
 		const int new_h = std::max(rt ? rt->m_unscaled_size.y : 0, ds ? ds->m_unscaled_size.y : 0);
 		if (rt)
 			rt->ResizeTexture(new_w, new_h);
@@ -5225,9 +5355,11 @@ ORBIS_M2(0);
 		}
 	}
 	bool skip_draw = false;
+	PS4_MARK();
 	if (!GSConfig.UserHacks_DisableSafeFeatures && is_possible_mem_clear)
 		skip_draw = TryTargetClear(rt, ds, preserve_rt_color, preserve_depth);
 
+	PS4_MARK();
 	if (rt)
 	{
 		// Always update the preloaded data (marks s_n to last draw or newer)
@@ -5248,12 +5380,14 @@ ORBIS_M2(0);
 			ds->m_age = 0;
 	}
 
+	PS4_MARK();
 	if (src && src->m_shared_texture && src->m_texture != src->m_from_target->m_texture)
 	{
 		// Target texture changed, update reference.
 		src->m_texture = src->m_from_target->m_texture;
 	}
 
+	PS4_MARK();
 	if (GSConfig.ShouldDump(s_n, g_perfmon.GetFrame()))
 	{
 		const u64 frame = g_perfmon.GetFrame();
@@ -5297,6 +5431,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (m_oi && !m_oi(*this, rt ? rt->m_texture : nullptr, ds ? ds->m_texture : nullptr, src))
 	{
 		GL_INS("HW: Warning skipping a draw call (%lld)", s_n);
@@ -5304,6 +5439,7 @@ ORBIS_M2(0);
 		return;
 	}
 
+	PS4_MARK();
 	if (!OI_BlitFMV(rt, src, m_r))
 	{
 		GL_INS("HW: Warning skipping a draw call (%lld)", s_n);
@@ -5365,10 +5501,12 @@ ORBIS_M2(0);
 	//
 	const GSVector4i real_rect = m_r;
 
+	PS4_MARK();
 	if (!skip_draw)
 		{ ORBIS_SEC_BEGIN(); DrawPrims(rt, ds, src, tmm); ORBIS_SEC_END(4); }
 
 
+	PS4_MARK();
 	// Temporary source *must* be invalidated before normal, because otherwise it'll be double freed.
 	g_texture_cache->InvalidateTemporarySource();
 
@@ -5378,6 +5516,7 @@ ORBIS_M2(0);
 	if (old_ds)
 		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, old_ds->m_TEX0.TBP0);
 
+	PS4_MARK();
 	if ((fm & fm_mask) != fm_mask && rt)
 	{
 		const bool frame_masked = ((m_cached_ctx.FRAME.FBMSK & frame_psm.fmsk) == frame_psm.fmsk) || (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ATST_NEVER && !(m_cached_ctx.TEST.AFAIL & AFAIL_FB_ONLY));
@@ -5391,6 +5530,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (ds)
 	{
 		const bool z_masked = m_cached_ctx.ZBUF.ZMSK;
@@ -5465,6 +5605,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (GSConfig.ShouldDump(s_n, g_perfmon.GetFrame()))
 	{
 		const bool writeback_colclip_texture = g_gs_device->GetColorClipTexture() != nullptr;
@@ -5500,12 +5641,14 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (rt)
 		rt->m_last_draw = s_n;
 
 	if (ds)
 		ds->m_last_draw = s_n;
 
+	PS4_MARK();
 	if ((fm & fm_mask) != fm_mask && !no_rt)
 	{
 		if (m_mem.m_clut.GetGPUTexture() && m_mem.m_clut.GetGPUTexture() == rt->m_texture)
@@ -5525,6 +5668,7 @@ ORBIS_M2(0);
 		}
 	}
 
+	PS4_MARK();
 	if (zm != 0xffffffff && !no_ds)
 	{
 		g_texture_cache->InvalidateVideoMem(context->offset.zb, real_rect, false);
@@ -5540,6 +5684,7 @@ ORBIS_M2(0);
 
 	//
 
+	PS4_MARK();
 	CleanupDraw(false);
 }
 
@@ -9514,6 +9659,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	date_options.barrier = false;
 	date_options.stencil_one = false;
 
+	PS4_MARK();
 	ResetStates();
 
 	m_conf.cb_vs.texture_offset = {};
@@ -9524,6 +9670,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	pxAssert(!ds || !rt || (m_conf.ds->GetSize().x == m_conf.rt->GetSize().x && m_conf.ds->GetSize().y == m_conf.rt->GetSize().y));
 
 	// Z setup has to come before channel shuffle
+	PS4_MARK();
 	EmulateZbuffer(ds);
 
 	// HLE implementation of the channel selection effect
@@ -9535,11 +9682,14 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 		EmulateChannelShuffle(tex->m_from_target, false, rt);
 
 	// Upscaling hack to avoid various line/grid issues
+	PS4_MARK();
 	MergeSprite(tex);
 
+	PS4_MARK();
 	m_prim_overlap = PrimitiveOverlap(false);
 
 	// Do AA1 setup early so we can mask depth if possible.
+	PS4_MARK();
 	EmulateAA1();
 
 	if (rt)
@@ -9552,6 +9702,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 		}
 	}
 
+	PS4_MARK();
 	if (EmulateDATEEarlyFail(date_options, rt))
 		return;
 
@@ -9565,9 +9716,11 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	// Determine alpha range before blending.
 	int blend_alpha_min = 0, blend_alpha_max = 255;
 	int rt_new_alpha_min = 0, rt_new_alpha_max = 255;
+	PS4_MARK();
 	CalculateAlphaRange(rt, ds, date_options, blend_alpha_min, blend_alpha_max, rt_new_alpha_min, rt_new_alpha_max);
 
 	// DATE: selection of the algorithm.
+	PS4_MARK();
 	EmulateDATESelectMethod(date_options, rt, blend_alpha_min, blend_alpha_max);
 
 	// Before emulateblending, dither will be used
@@ -9586,8 +9739,10 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	// because otherwise we'll treat tex-is-fb as a scaled source, when it's not yet.
 	bool can_scale_rt_alpha = false;
 	bool new_scale_rt_alpha = false;
+	PS4_MARK();
 	DetermineAlphaScaling(rt, tex, req_src_update, rt_new_alpha_max, can_scale_rt_alpha, new_scale_rt_alpha);
 
+	PS4_MARK();
 	GSDevice::RecycledTexture tex_copy;
 	if (tex)
 	{
@@ -9602,15 +9757,18 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	}
 
 	// Initialize to default assumption that we do not use dual source blend.
+	PS4_MARK();
 	// Other stages may set this to false (enable dual source blend).
 	m_conf.ps.no_color1 = true;
 
 	// Perform alpha test first pass setup here as bending depends on it.
+	PS4_MARK();
 	EmulateAlphaTest(date_options);
 
 	// AA1: Set alpha source to coverage 128 when AA1 is not supported.
 	m_conf.ps.fixed_one_a = IsCoverageAlphaFixedOne();
 
+	PS4_MARK();
 	if ((!IsOpaque() || m_context->ALPHA.IsBlack()) && rt && ((m_conf.colormask.wrgba & 0x7) || (m_texture_shuffle && !m_texture_shuffle.real_16_bit_source && !m_texture_shuffle.SameGroupShuffle())))
 	{
 		EmulateBlending(blend_alpha_min, blend_alpha_max, date_options, rt, can_scale_rt_alpha, new_scale_rt_alpha);
@@ -9632,6 +9790,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	}
 
 	// Similar to IsRTWritten(), check if the rt will change.
+	PS4_MARK();
 	const bool no_rt = !rt || m_conf.colormask.wrgba == 0;
 	const bool no_ds = !ds ||
 		// Depth will be written through the RT.
@@ -9668,6 +9827,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 
 	// DATE backend configuration
 	GSDevice::RecycledTexture temp_ds; // If we're doing stencil DATE and we don't have a depth buffer, we need to allocate a temporary one.
+	PS4_MARK();
 	EmulateDATEGetConfig(date_options, new_scale_rt_alpha, temp_ds);
 
 	const GSTextureCache::Target* rt_or_ds = rt ? rt : ds;
@@ -9680,8 +9840,10 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 
 	// Vertex shader config
 	float vs_scale_x, vs_scale_y;
+	PS4_MARK();
 	DetermineVSConfig(rt, rtscale, rtsize, rt_unscaled_size, vs_scale_x, vs_scale_y);
 
+	PS4_MARK();
 	m_conf.ps.iip = !IsFlatShaded();
 
 	m_conf.ps.fba = m_context->FBA.FBA;
@@ -9708,14 +9870,17 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	}
 
 	// Call before computing the full drawlist in case ROV is used and we don't need it.
+	PS4_MARK();
 	DetermineROVUsage(rt, ds);
 	ConvertTextureTypeROV(rt, ds);
 
 	// Barriers must be determined before indices are modified via HandleFlatShadedVertices/SetupIA.
 	// This also computes the drawlist if needed.
+	PS4_MARK();
 	DetermineBarriers(rt, tex);
 
 	// Perform second pass setup here once barriers are determined.
+	PS4_MARK();
 	EmulateAlphaTestSecondPass();
 
 	if (m_conf.alpha_test == GSHWDrawConfig::AlphaTestMode::ABORT_DRAW)
@@ -9725,6 +9890,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	}
 
 	// rs
+	PS4_MARK();
 	const GSVector4i hacked_scissor = m_channel_shuffle ? GSVector4i::cxpr(0, 0, 1024, 1024) : m_context->scissor.in;
 	const GSVector4i scissor(GSVector4i(GSVector4(rtscale) * GSVector4(hacked_scissor)).rintersect(GSVector4i::loadh(rtsize)));
 
@@ -9736,8 +9902,10 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 
 	m_conf.scissor = (date_options.enabled && !date_options.barrier) ? m_conf.drawarea : scissor;
 
+	PS4_MARK();
 	HandleFlatShadedVertices();
 
+	PS4_MARK();
 	SetupIA(rtscale, vs_scale_x, vs_scale_y, m_channel_shuffle_width != 0, no_rt);
 
 	if (m_conf.ds && m_conf.ps.IsFeedbackLoopDepth() && !g_gs_device->Features().depth_feedback && !m_conf.ps.HasDepthROV())
@@ -9762,12 +9930,14 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 		GSHWDrawConfig::DumpConfig(GetDrawDumpPath("%05d_hwconfig.txt", s_n), m_conf);
 	}
 
+	PS4_MARK();
 	OrbisDecalFixVerts(); // vk-285-118
 	if (!m_channel_shuffle_width)
 		g_gs_device->RenderHW(m_conf);
 	else
 		m_last_rt = rt;
 
+	PS4_MARK();
 	if (g_gs_device->IsDSInRTActive())
 		g_gs_device->EndDSAsRT();
 }
