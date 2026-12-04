@@ -47,6 +47,9 @@
 #include "USB/USB.h"
 #include "Vif_Dynarec.h"
 #include "VMManager.h"
+#if defined(PCSX2_PS4_VM_BOOT)
+#include "OrbisEEHle.h"
+#endif
 #include "OrbisEEProf.h"
 #include "ps2/BiosTools.h"
 
@@ -2835,6 +2838,11 @@ void VMManager::UpdateCPUImplementations()
 
 void VMManager::Internal::ClearCPUExecutionCaches()
 {
+#if defined(PCSX2_PS4_VM_BOOT)
+	// Thread IDs and pending yield shortcuts describe the execution history before
+	// a state load, VM reset or ELF change. Relearn them from the guest kernel.
+	g_orbis_tid = {};
+#endif
 	printf("[dbg] clear: Cpu->Reset\n");
 	fflush(stdout);
 	Cpu->Reset();
