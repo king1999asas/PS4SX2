@@ -115,6 +115,8 @@ namespace PS4EEHotspots
 		u64 s_access[2][2][64]{}; // read/write, 32/64 bits, register offset / 4.
 		u64 s_workers[16]{};
 		u32 s_pending[32]{};
+		std::array<u32, 16> s_dumped_pcs{};
+		u32 s_dumped_count = 0;
 		u32 s_event_random = 0x4a39b70d;
 		u32 s_ipu_random = 0x89abcdef;
 		u32 s_block_random = 0x618b7a35;
@@ -131,20 +133,18 @@ namespace PS4EEHotspots
 		// once per address; never crosses the VTLB page, never calls a handler.
 		void DumpCodeOnce(u32 pc)
 		{
-			static u32 s_dumped[16]{};
-			static u32 s_dumped_count = 0;
 			for (u32 i = 0; i < s_dumped_count; ++i)
-				if (s_dumped[i] == pc)
+				if (s_dumped_pcs[i] == pc)
 					return;
-			if (s_dumped_count == std::size(s_dumped))
+			if (s_dumped_count == s_dumped_pcs.size())
 				return;
-			s_dumped[s_dumped_count++] = pc;
 			const u32 page = pc & ~4095U;
 			const u32 first = (pc & ~31U) - std::min(128U, (pc & ~31U) - page);
 			const u32 length = std::min(512U, 4096U - (first - page));
 			const auto mapping = vtlb_private::vtlbdata.vmap[first >> vtlb_private::VTLB_PAGE_BITS];
 			if (mapping.isHandler(first))
 				return;
+			s_dumped_pcs[s_dumped_count++] = pc;
 			for (u32 offset = 0; offset < length; offset += 32)
 			{
 				const u32 address = first + offset;
@@ -401,6 +401,7 @@ namespace PS4EEHotspots
 	void Reset(bool enable)
 	{
 		enabled = enable;
+		s_dumped_count = 0;
 		s_events = {};
 		s_ipu = {};
 		std::memset(s_access, 0, sizeof(s_access));
