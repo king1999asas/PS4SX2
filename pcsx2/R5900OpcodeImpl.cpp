@@ -914,14 +914,18 @@ void SYSCALL()
 {
 #if !defined(PCSX2_PS4_CORE_PROBE)
 	// (AI-assisted) Bounded diagnostics use the native exception without BIOS/HLE instrumentation.
-	u8 call;
+	const s32 number = cpuRegs.GPR.n.v1.SL[0];
+	// Out-of-range numbers must reach the guest kernel with v1 intact. Narrowing
+	// them first could select an unrelated HLE handler (including GetThreadId).
+	if (number < -255 || number > 255)
+	{
+		cpuRegs.pc -= 4;
+		cpuException(0x20, cpuRegs.branch);
+		return;
+	}
+	const u8 call = static_cast<u8>(number < 0 ? -number : number);
 
-	if (cpuRegs.GPR.n.v1.SL[0] < 0)
-		call = (u8)(-cpuRegs.GPR.n.v1.SL[0]);
-	else
-		call = cpuRegs.GPR.n.v1.UC[0];
-
-	BIOS_LOG("Bios call: %s (%x)", R5900::bios[call], call);
+	BIOS_LOG("Bios call: %s (%x)", R5900::bios[call] ? R5900::bios[call] : "unknown", call);
 
 	ORBIS_EEDIAG(OrbisEEDiag::syscalls[call]++); // PS5 port (vk-285-100)
 #if defined(PCSX2_PS4_VM_BOOT)
