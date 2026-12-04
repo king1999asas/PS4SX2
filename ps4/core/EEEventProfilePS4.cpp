@@ -61,9 +61,9 @@ namespace PS4EEEventProfile
 		s_dropped_ns += nanoseconds;
 	}
 
-	void LogGaps(double seconds)
+	void LogGaps(double seconds, bool include_code)
 	{
-		if (!s_sampling.enabled || seconds <= 0.0)
+		if (!s_sampling.enabled)
 			return;
 		std::array<Gap, 8> top{};
 		u64 total_ns = s_dropped_ns;
@@ -92,6 +92,9 @@ namespace PS4EEEventProfile
 			ProbeLog("EE gap: start=%08x end=%08x samples=%llu sampled_ms=%.3f share_pct=%.2f max_us=%.3f\n",
 				gap.start, gap.end, static_cast<unsigned long long>(gap.count), gap.ns / 1e6,
 				total_ns ? 100.0 * gap.ns / total_ns : 0.0, gap.max_ns / 1e3);
+			// A session may already have released its guest memory at the final report.
+			if (!include_code)
+				continue;
 			// Read only directly mapped RAM/ROM, never MMIO, and stay in-page.
 			const u32 first = gap.start & ~15U;
 			const auto mapping = vtlb_private::vtlbdata.vmap[first >> vtlb_private::VTLB_PAGE_BITS];

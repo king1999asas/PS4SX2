@@ -2849,6 +2849,9 @@ static void* RunVM(void*)
 				VMManager::Execute();
 			}
 		}
+		// Flush the last partial heartbeat while its samples still belong to this session.
+		PS4EEEventProfile::LogGaps(s_run_timer.GetTimeSeconds() - s_last_log,
+			VMManager::GetState() != VMState::Shutdown);
 		PS4EEEventProfile::s_sampling.enabled = false;
 		PS4EEHotspots::Reset(false);
 		PS4EEHotspots::ResetBlockSampling(false);

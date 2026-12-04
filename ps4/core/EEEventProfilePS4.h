@@ -32,7 +32,7 @@ namespace PS4EEEventProfile
 	void Record(Phase phase, std::uint64_t nanoseconds);
 	void LogInterval(double seconds); // GS consumer only.
 	void RecordGap(std::uint32_t start_pc, std::uint32_t end_pc, std::uint64_t nanoseconds);
-	void LogGaps(double seconds); // EE owner only, called by VMHostPoll.
+	void LogGaps(double seconds, bool include_code = true); // EE owner only.
 
 	class EventScope
 	{
