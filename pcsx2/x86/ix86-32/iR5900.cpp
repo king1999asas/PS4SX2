@@ -1119,7 +1119,10 @@ void R5900::Dynarec::OpcodeImpl::recSYSCALL()
 	if (GPR_IS_CONST1(3))
 	{
 		// If it's FlushCache or iFlushCache, we can skip it since we don't support cache in the JIT.
-		if (g_cpuConstRegs[3].UC[0] == 0x64 || g_cpuConstRegs[3].UC[0] == 0x68)
+		// Match the full syscall number. Negative calls can share a low byte
+		// with FlushCache while selecting a different kernel handler.
+		const u32 syscall_number = g_cpuConstRegs[3].UL[0];
+		if (syscall_number == 0x64 || syscall_number == 0x68)
 		{
 			// Emulate the amount of cycles it takes for the exception handlers to run
 			// This number was found by using github.com/F0bes/flushcache-cycles
