@@ -50,6 +50,7 @@ struct alignas(64) OrbisTidCache
 	u8 streak_count = 0; // threads (stack pointers) seen in the current run of quick yields
 	u32 yield_pc = 0; // where the last yield returned to (the call + 4)
 	u32 streak_sps[8] = {};
+	u32 yield_priority = 0; // a0 of the last RotateThreadReadyQueue call
 	u64 ex_cycle = 0; // cpuRegs.cycle at the exception entry
 	u64 yield_cycle = 0; // cpuRegs.cycle when the last yield returned (or after its fast-forward)
 	u64 yield_ff_seq = 0; // seq right after that ERET: no exception may come before the event test
@@ -206,7 +207,13 @@ static __fi void OrbisYieldSyscall(u8 call)
 	if (call == 0x2b) // RotateThreadReadyQueue
 	{
 		g_ps4_yield_calls++;
-		g_orbis_tid.yield_pending = true;
+		OrbisTidCache& t = g_orbis_tid;
+		const u32 priority = cpuRegs.GPR.n.a0.UL[0];
+		// The same syscall site can rotate different ready queues.
+		if (priority != t.yield_priority)
+			t.yield_ret_valid = false;
+		t.yield_priority = priority;
+		t.yield_pending = true;
 	}
 }
 
