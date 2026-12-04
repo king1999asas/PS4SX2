@@ -167,6 +167,7 @@ void SoundTouch::setRateChange(double newRate)
 // represent slower tempo, larger faster tempo.
 void SoundTouch::setTempo(double newTempo)
 {
+    if (newTempo == virtualTempo) return;
     virtualTempo = newTempo;
     calcEffectiveRateAndTempo();
 }
