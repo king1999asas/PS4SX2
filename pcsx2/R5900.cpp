@@ -553,15 +553,18 @@ __fi void _cpuEventTest_Shared()
 	// Apply vsync and other counter nextCycles
 	cpuSetNextEvent(nextStartCounter, nextDeltaCounter);
 
+#if !defined(PCSX2_PS4_CORE_PROBE)
 	/* Ratchet & Clank SCES-50916 has a pure guest-side wait at 0x00118cc0:
 	 * lw v0,0(sp); beq v0,zero,loop. Fast-forward only while the flag is
 	 * zero; the next scheduled event still runs before checking it again. */
 	if (EmuConfig.Speedhacks.WaitLoop &&
 		(cpuRegs.pc == 0x00118cc0 || cpuRegs.pc == 0x00118cb0) &&
-		cpuRegs.GPR.r[2].UL[0] == 0 && cpuRegs.nextEventCycle > cpuRegs.cycle)
+		cpuRegs.GPR.r[2].UL[0] == 0 && cpuRegs.nextEventCycle > cpuRegs.cycle &&
+		VMManager::Internal::IsRatchetWaitLoopELF())
 	{
 		cpuRegs.cycle = cpuRegs.nextEventCycle;
 	}
+#endif
 #if defined(PCSX2_PS4_VM_BOOT)
 	OrbisYieldFastForward(); // (AI-assisted) "Atajos del kernel": a RotateThreadReadyQueue spin (OrbisEEHle.h)
 #endif

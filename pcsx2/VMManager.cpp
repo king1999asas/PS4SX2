@@ -180,6 +180,8 @@ static std::mutex s_save_state_threads_mutex;
 
 static std::recursive_mutex s_info_mutex;
 static std::string s_disc_serial;
+// CPU thread: executable eligible for the SCES-50916 wait-loop shortcut.
+static u32 s_ratchet_wait_crc = 0;
 static std::string s_disc_elf;
 static std::string s_disc_version;
 static std::string s_title;
@@ -1117,6 +1119,8 @@ void VMManager::UpdateDiscDetails(bool booting)
 		if (!s_elf_override.empty())
 			s_disc_crc = cdvdGetElfCRC(s_elf_override);
 
+		s_ratchet_wait_crc = (s_elf_override.empty() && s_disc_serial == "SCES-50916") ? s_disc_crc : 0;
+
 		if (!booting && s_disc_serial == old_serial && s_disc_crc == old_crc)
 		{
 			Console.WriteLn("Skipping disc details update, no change.");
@@ -1213,6 +1217,7 @@ void VMManager::ClearDiscDetails()
 	s_disc_version = {};
 	s_disc_elf = {};
 	s_disc_serial = {};
+	s_ratchet_wait_crc = 0;
 }
 
 void VMManager::HandleELFChange(bool verbose_patches_if_changed)
@@ -2970,6 +2975,11 @@ void VMManager::Internal::DisableFastBoot()
 bool VMManager::Internal::HasBootedELF()
 {
 	return VMManager::HasBootedELF();
+}
+
+bool VMManager::Internal::IsRatchetWaitLoopELF()
+{
+	return HasBootedELF() && s_current_crc == s_ratchet_wait_crc;
 }
 
 u32 VMManager::Internal::GetCurrentELFEntryPoint()
