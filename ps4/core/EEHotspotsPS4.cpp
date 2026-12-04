@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 
@@ -552,8 +553,11 @@ namespace PS4EEHotspots
 		if (!enabled || !Select(s_event_random, 255))
 			return;
 		s_events.Add(pc);
-		for (unsigned bit = 0; bit < 32; ++bit)
-			s_pending[bit] += (pending >> bit) & 1;
+		while (pending)
+		{
+			++s_pending[std::countr_zero(pending)];
+			pending &= pending - 1;
+		}
 	}
 
 	void RecordIPU(u32 pc, u32 address, bool write, bool wide)
