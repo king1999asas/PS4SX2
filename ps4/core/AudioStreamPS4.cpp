@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -29,6 +30,8 @@ namespace
 		std::atomic<int> status{0}; // 1 = active, 0 = closed, negative = error
 		std::atomic<u64> buffers{0}, pcm_buffers{0}, input_short{0}, paused{0};
 		std::atomic<u64> refill_pending{0};
+		std::atomic<u64> late_submits{0}, late_with_short_input{0};
+		std::atomic<u64> max_gap_us{0}, max_port_us{0}, max_between_calls_us{0};
 		std::atomic<u32> queue_min{0}, queue_max{0};
 		std::atomic<u32> peak_q15{0}, rms_q15{0};
 		std::atomic<u64> invalid_samples{0}, clipped_samples{0};
@@ -92,6 +95,11 @@ namespace
 			s_output.input_short.store(0, std::memory_order_relaxed);
 			s_output.paused.store(0, std::memory_order_relaxed);
 			s_output.refill_pending.store(0, std::memory_order_relaxed);
+			s_output.late_submits.store(0, std::memory_order_relaxed);
+			s_output.late_with_short_input.store(0, std::memory_order_relaxed);
+			s_output.max_gap_us.store(0, std::memory_order_relaxed);
+			s_output.max_port_us.store(0, std::memory_order_relaxed);
+			s_output.max_between_calls_us.store(0, std::memory_order_relaxed);
 			s_output.queue_min.store(0, std::memory_order_relaxed);
 			s_output.queue_max.store(0, std::memory_order_relaxed);
 			s_output.peak_q15.store(0, std::memory_order_relaxed);
@@ -265,13 +273,18 @@ namespace
 			u32 queue_min = UINT32_MAX, queue_max = 0;
 			u32 current_buffer = 0, window_frames = 0;
 			float window_peak = 0.0f, window_energy = 0.0f;
+			using Clock = std::chrono::steady_clock;
+			Clock::time_point previous_submit{}, previous_return{};
+			bool previous_active = false;
 			while (!m_quit.load(std::memory_order_acquire))
 			{
 				float* samples = m_samples[current_buffer];
 				bool starved = true;
+				bool active;
 				{
 					std::lock_guard lock(m_read_mutex);
-					if (m_paused)
+					active = !m_paused;
+					if (!active)
 					{
 						std::memset(samples, 0, sizeof(m_samples[0]));
 						paused_buffers++;
@@ -316,12 +329,39 @@ namespace
 				// (AI-assisted) Alternate buffers as in DolphinPS4. Output paces the
 				// loop; do not drain/restart the port for every block. Needs proper
 				// testing with console capture, pause/resume and shutdown.
+				const auto submit = Clock::now();
 				const int result = sceAudioOutOutput(m_handle, m_pcm[current_buffer]);
+				const auto returned = Clock::now();
 				if (result < 0)
 				{
 					Fail("sceAudioOutOutput submit", result, nullptr);
 					return;
 				}
+				// Compare consecutive active calls only. A long interval signals jitter;
+				// AudioOut may have queued audio, so it does not prove a hardware underrun.
+				if (active && previous_active)
+				{
+					using std::chrono::duration_cast;
+					using std::chrono::microseconds;
+					const auto gap = duration_cast<microseconds>(submit - previous_submit).count();
+					constexpr u64 late_us = 1500000ULL * GRAIN / OUTPUT_RATE;
+					if (static_cast<u64>(gap) >= late_us)
+					{
+						const auto record_max = [](std::atomic<u64>& counter, u64 value) {
+							if (value > counter.load(std::memory_order_relaxed))
+								counter.store(value, std::memory_order_relaxed);
+						};
+						record_max(s_output.max_gap_us, gap);
+						record_max(s_output.max_port_us, duration_cast<microseconds>(previous_return - previous_submit).count());
+						record_max(s_output.max_between_calls_us, duration_cast<microseconds>(submit - previous_return).count());
+						s_output.late_submits.fetch_add(1, std::memory_order_relaxed);
+						if (starved)
+							s_output.late_with_short_input.fetch_add(1, std::memory_order_relaxed);
+					}
+				}
+				previous_active = active;
+				previous_submit = submit;
+				previous_return = returned;
 				current_buffer ^= 1;
 				buffers++;
 				if (peak > 0.00001f)
@@ -386,6 +426,13 @@ void PS4Audio::LogStatus()
 	ProbeLog("PS4 audio queue: min_frames=%u max_frames=%u refill_pending=%llu\n",
 		s_output.queue_min.load(std::memory_order_relaxed), s_output.queue_max.load(std::memory_order_relaxed),
 		static_cast<unsigned long long>(s_output.refill_pending.load(std::memory_order_relaxed)));
+	ProbeLog("PS4 audio cadence: late_16ms=%llu late_with_short_or_refill=%llu "
+		"late_max_gap_us=%llu late_max_prev_port_us=%llu late_max_between_calls_us=%llu\n",
+		static_cast<unsigned long long>(s_output.late_submits.load(std::memory_order_relaxed)),
+		static_cast<unsigned long long>(s_output.late_with_short_input.load(std::memory_order_relaxed)),
+		static_cast<unsigned long long>(s_output.max_gap_us.load(std::memory_order_relaxed)),
+		static_cast<unsigned long long>(s_output.max_port_us.load(std::memory_order_relaxed)),
+		static_cast<unsigned long long>(s_output.max_between_calls_us.load(std::memory_order_relaxed)));
 	ProbeLog("PS4 audio signal: peak_q15=%u rms_q15=%u invalid_samples=%llu clipped_samples=%llu "
 			 "limited_blocks=%llu limit_min_gain_db=-%.2f hard_clipped=%llu declick_fades=%llu "
 			 "port_result=%#x output=%#x channels=%u volume_raw=%d flags=%#llx\n",
