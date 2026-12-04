@@ -173,7 +173,7 @@ private:
 	std::unique_ptr<soundtouch::SoundTouch> m_soundtouch;
 
 	u32 m_target_buffer_size = 0;
-	u32 m_stretch_reset = STRETCH_RESET_THRESHOLD;
+	std::atomic<u32> m_stretch_reset{STRETCH_RESET_THRESHOLD};
 
 	u32 m_stretch_ok_count = 0;
 	float m_nominal_rate = 1.0f;

@@ -654,8 +654,6 @@ void AudioStream::StretchWriteBlock(const float* block)
 
 float AudioStream::AddAndGetAverageTempo(float val)
 {
-	if (m_stretch_reset >= STRETCH_RESET_THRESHOLD)
-		m_average_available = 0;
 	if (m_average_available < AVERAGING_BUFFER_SIZE)
 		m_average_available++;
 
@@ -686,9 +684,11 @@ void AudioStream::UpdateStretchTempo()
 
 	float base_target_usage = static_cast<float>(m_target_buffer_size) * m_nominal_rate;
 
-	// state vars
-	if (m_stretch_reset >= STRETCH_RESET_THRESHOLD)
+	// Consume the pending events once. An underrun during this update belongs to the next one.
+	if (m_stretch_reset.load(std::memory_order_relaxed) >= STRETCH_RESET_THRESHOLD)
 	{
+		m_stretch_reset.exchange(0, std::memory_order_relaxed);
+		m_average_available = 0;
 		LOG_UNDERRUN("___ Stretcher is being reset.");
 		m_stretch_inactive = false;
 		m_stretch_ok_count = 0;
@@ -751,7 +751,7 @@ void AudioStream::UpdateStretchTempo()
 		{
 			DEV_LOG("buffers: {:4} ms ({:3.0f}%), tempo: {}, comp: {:2.3f}, iters: {}, reset:{}",
 				(ibuffer_usage * 1000u) / m_sample_rate, 100.0f * buffer_usage / base_target_usage, tempo,
-				m_dynamic_target_usage / base_target_usage, iterations, m_stretch_reset);
+				m_dynamic_target_usage / base_target_usage, iterations, m_stretch_reset.load(std::memory_order_relaxed));
 
 			last_log_time = now;
 			iterations = 0;
@@ -761,21 +761,18 @@ void AudioStream::UpdateStretchTempo()
 	}
 
 	m_soundtouch->setTempo(tempo);
-
-	if (m_stretch_reset >= STRETCH_RESET_THRESHOLD)
-		m_stretch_reset = 0;
 }
 
 void AudioStream::StretchUnderrun()
 {
 	// Didn't produce enough frames in time.
-	m_stretch_reset++;
+	m_stretch_reset.fetch_add(1, std::memory_order_relaxed);
 }
 
 void AudioStream::StretchOverrun()
 {
 	// Produced more frames than can fit in the buffer.
-	m_stretch_reset++;
+	m_stretch_reset.fetch_add(1, std::memory_order_relaxed);
 
 	// Drop two packets to give the time stretcher a bit more time to slow things down.
 	const u32 discard = CHUNK_SIZE * 2;
