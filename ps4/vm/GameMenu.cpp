@@ -400,7 +400,7 @@ namespace PS4GameMenu
 			unsigned count; // selectable values; a 4th value is display-only
 		};
 		constexpr LauncherSetting LauncherSettings[SettingCount] = {
-			{"Perfil de rendimiento", "Compatible: sin JIT rápido ni atajos. Recomendado: CPU 75%, JIT Seguro y atajos del kernel. Máximo: CPU 60% y salta ciclos.",
+			{"Perfil de rendimiento", "Compatible: EE 100%. Recomendado: EE 75% y JIT seguro. Máximo: EE 60%, JIT seguro y dibujo en paralelo. Los tres desactivan el salto de ciclos.",
 				{"Compatible", "Recomendado", "Máximo rendimiento", "Personalizado"}, 3},
 			{"Carga de CPU (EE)", "Bájala solo si la Velocidad (%) baja del 100. Si va al 100% y bajan los FPS, súbela.",
 				{"Normal (100%)", "Reducida (75%)", "Muy reducida (60%)", "Mínima (50%)"}, 4},
@@ -438,21 +438,14 @@ namespace PS4GameMenu
 				{"No", "Sí"}, 2},
 		};
 		bool IsGlobalSetting(size_t id) { return id >= FirstGlobalSetting; }
-		// Settings changed by the performance profile, and their values for each
-		// profile (Compatible, Recommended, Maximum). The image options (GPU readbacks,
-		// blending, fast math) can break rendering and barely help here (the GPU is
-		// mostly idle), so no profile changes them; nor fast disc loading (hangs).
-		// PKG-88: the EE load as before (100% / 75% / 60% and cycle skip level 1: the
-		// lower, the more speed when the EE is the brake and the fewer FPS when it is
-		// not), plus "JIT rápido: Seguro" (PKG-84, tested on the console) and the
-		// kernel shortcuts (PKG-86) in Recommended and Maximum; Compatible has both
-		// off (upstream behaviour).
-		constexpr size_t ProfileSettingCount = 8;
-		constexpr size_t ProfileSettings[ProfileSettingCount] = {1, 2, 3, 4, 5, 6, 9, 10};
+		// Presets control EE timing and renderer scheduling. The effects filter,
+		// sound and diagnostic settings are independent per their menu controls.
+		constexpr size_t ProfileSettingCount = 12;
+		constexpr size_t ProfileSettings[ProfileSettingCount] = {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14};
 		constexpr unsigned ProfileValues[3][ProfileSettingCount] = {
-			{0, 0, 0, 0, 0, 0, 0, 1},
-			{1, 0, 0, 1, 0, 0, 0, 0},
-			{2, 1, 0, 1, 0, 0, 0, 0},
+			{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0},
+			{1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0},
+			{2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1},
 		};
 		bool Marker(const char* name)
 		{
@@ -1531,6 +1524,11 @@ namespace PS4GameMenu
 			ProbeLog("Startup intro: finished frames=%u fps=%.3f\n", frame_count, fps);
 		}
 	} // namespace
+
+	const char* ActivePerformanceProfileName()
+	{
+		return LauncherSettings[0].values[GetSetting(0, Marker)];
+	}
 
 	bool Select(int& pad, std::string& path, GamePlatform& platform)
 	{

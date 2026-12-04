@@ -527,17 +527,6 @@ namespace SessionSummary
 		const unsigned fast_jit = marker("vm-skip-smc") ? 2u : marker("vm-smc-pages") ? 1u : 0u; // no / seguro / máximo
 		const unsigned readback = download_mode == static_cast<int>(GSHardwareDownloadMode::Disabled) ? 2u :
 		                          download_mode == static_cast<int>(GSHardwareDownloadMode::Unsynchronized) ? 1u : 0u;
-		// Same rule as the launcher's "Perfil de rendimiento".
-		const unsigned values[8] = {marker("vm-ee-cycle-normal") ? 0u : marker("vm-ee-cycle-minimum") ? 3u :
-		                            marker("vm-ee-cycle-underclock") ? 2u : 1u,
-			static_cast<unsigned>(ee_skip), fast_cdvd ? 1u : 0u, fast_jit, readback, min_blend ? 1u : 0u,
-			fast_math ? 1u : 0u, marker("vm-no-kernel-hle") ? 1u : 0u};
-		static constexpr unsigned profiles[3][8] = {
-			{0, 0, 0, 0, 0, 0, 0, 1}, {1, 0, 0, 1, 0, 0, 0, 0}, {2, 1, 0, 1, 0, 0, 0, 0}};
-		static constexpr const char* profile_names[4] = {"Compatible", "Recomendado", "Máximo rendimiento", "Personalizado"};
-		unsigned profile = 3;
-		for (unsigned p = 0; p < 3 && profile == 3; ++p)
-			profile = std::equal(values, values + 8, profiles[p]) ? p : 3;
 		const char* ee = ee_rate == 0 ? "100%" : ee_rate == -1 ? "75%" : ee_rate == -2 ? "60%" : ee_rate == -3 ? "50%" : "?";
 		static constexpr const char* readback_names[3] = {"precisas", "sin sincronizar", "desactivadas"};
 		const auto join = [](const std::vector<std::string>& list) {
@@ -551,7 +540,7 @@ namespace SessionSummary
 			"Ajustes: perfil %s · CPU EE %s · saltar ciclos %s · carga rápida %s · JIT rápido %s · lecturas GPU %s · "
 			"mezcla %s · matemáticas %s · sonido %s · intro BIOS %s · atajos del kernel %s · saltar fotogramas %s · "
 			"agrupar dibujos %s · mezcla dinámica %s · dibujo en paralelo %s\n",
-			profile_names[profile], ee, ee_skip == 0 ? "no" : ee_skip == 1 ? "nivel 1" : ee_skip == 2 ? "nivel 2" : "nivel 3",
+			PS4GameMenu::ActivePerformanceProfileName(), ee, ee_skip == 0 ? "no" : ee_skip == 1 ? "nivel 1" : ee_skip == 2 ? "nivel 2" : "nivel 3",
 			fast_cdvd ? "sí" : "no", fast_jit == 2 ? "máximo" : fast_jit == 1 ? "seguro" : "no", readback_names[readback], min_blend ? "mínima" : "básica",
 			fast_math ? "rápida" : "normal", audio ? "sí" : "no", fast_boot ? "saltar" : "mostrar",
 			marker("vm-no-kernel-hle") ? "no" : "sí",

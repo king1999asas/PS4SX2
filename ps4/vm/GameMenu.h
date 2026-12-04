@@ -6,6 +6,7 @@
 
 namespace PS4GameMenu
 {
+	const char* ActivePerformanceProfileName();
 	// CPU thread, after CPUThreadInitialize. Empty path means BIOS; false means exit/error.
 	bool Select(int& pad, std::string& path, GamePlatform& platform);
 	// GS thread only, called from RenderOSD for the launcher or pause panel.
