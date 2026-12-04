@@ -5,6 +5,7 @@
 #include <atomic>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include "pcsx2/vtlb.h"
 
@@ -31,6 +32,7 @@ namespace PS4EEEventProfile
 			u64 ns = 0, count = 0, max_ns = 0;
 		};
 		std::array<Gap, 4096> s_gaps{};
+		std::array<u64, s_gaps.size() / 64> s_occupied{};
 		u64 s_dropped_gaps = 0, s_dropped_ns = 0;
 		constexpr const char* NAMES[] = {"exceptions", "IOP", "timers", "DMA", "VU", "schedule", "between_events"};
 	} // namespace
@@ -40,16 +42,20 @@ namespace PS4EEEventProfile
 		const u32 hash = ((start_pc >> 2) * 2654435761U ^ (end_pc >> 2)) & 4095;
 		for (u32 i = 0; i < 16; ++i)
 		{
-			auto& gap = s_gaps[(hash + i) & 4095];
-			if (!gap.count || (gap.start == start_pc && gap.end == end_pc))
+			const u32 slot = (hash + i) & 4095;
+			auto& gap = s_gaps[slot];
+			if (!gap.count)
 			{
+				s_occupied[slot / 64] |= u64{1} << (slot % 64);
 				gap.start = start_pc;
 				gap.end = end_pc;
-				gap.ns += nanoseconds;
-				++gap.count;
-				gap.max_ns = std::max(gap.max_ns, nanoseconds);
-				return;
 			}
+			else if (gap.start != start_pc || gap.end != end_pc)
+				continue;
+			gap.ns += nanoseconds;
+			++gap.count;
+			gap.max_ns = std::max(gap.max_ns, nanoseconds);
+			return;
 		}
 		++s_dropped_gaps;
 		s_dropped_ns += nanoseconds;
@@ -61,13 +67,21 @@ namespace PS4EEEventProfile
 			return;
 		std::array<Gap, 8> top{};
 		u64 total_ns = s_dropped_ns;
-		for (const auto& gap : s_gaps)
+		// Ascending slot order preserves the ranking of equal-duration entries.
+		for (size_t group = 0; group < s_occupied.size(); ++group)
 		{
-			total_ns += gap.ns;
-			if (gap.ns <= top.back().ns)
-				continue;
-			top.back() = gap;
-			std::sort(top.begin(), top.end(), [](const Gap& a, const Gap& b) { return a.ns > b.ns; });
+			for (u64 bits = s_occupied[group]; bits; bits &= bits - 1)
+			{
+				auto& gap = s_gaps[group * 64 + std::countr_zero(bits)];
+				total_ns += gap.ns;
+				if (gap.ns > top.back().ns)
+				{
+					top.back() = gap;
+					std::sort(top.begin(), top.end(), [](const Gap& a, const Gap& b) { return a.ns > b.ns; });
+				}
+				gap = {};
+			}
+			s_occupied[group] = 0;
 		}
 		ProbeLog("EE gap profile: interval=%.3f sample_ratio=1/%u dropped=%llu wall_time_includes_host_poll_and_preemption=yes\n",
 			seconds, SAMPLE_WEIGHT, static_cast<unsigned long long>(s_dropped_gaps));
@@ -90,7 +104,6 @@ namespace PS4EEEventProfile
 					first, count, words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]);
 			}
 		}
-		s_gaps = {};
 		s_dropped_gaps = s_dropped_ns = 0;
 	}
 
