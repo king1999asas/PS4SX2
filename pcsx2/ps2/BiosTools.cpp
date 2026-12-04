@@ -67,6 +67,8 @@ void ReadOSDConfigParames()
 	configParams1.timezoneOffset = params[4] | ((u32)(params[3] & 0x7) << 8);  // Timezone offset in minutes.
 	configParams1.timeZoneID = params[6]; // ID for time zone selection
 	
+	// The format byte has no NVM source. Restore its cold-boot value on each initialization.
+	configParams2.format = 0;
 	// Region settings for time/date and extended language
 	configParams2.UC[1] = ((u32)params[3] & 0x78) << 1; // Daylight Savings, 24hr clock, Date format
 	configParams2.daylightSavings = configParams2.UC[1] & 0x10 ? 1 : 0;
