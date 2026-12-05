@@ -229,7 +229,9 @@ u32 AudioStream::GetBufferedFramesRelaxed() const
 
 void AudioStream::ReadFrames(SampleType* samples, u32 num_frames)
 {
-	const u32 available_frames = GetBufferedFramesRelaxed();
+	const u32 rpos_start = m_rpos.load(std::memory_order_relaxed);
+	const u32 wpos = m_wpos.load(std::memory_order_acquire);
+	const u32 available_frames = (wpos >= rpos_start) ? (wpos - rpos_start) : (m_buffer_size - rpos_start + wpos);
 	u32 frames_to_read = num_frames;
 	u32 silence_frames = 0;
 
@@ -262,7 +264,7 @@ void AudioStream::ReadFrames(SampleType* samples, u32 num_frames)
 
 	if (frames_to_read > 0)
 	{
-		u32 rpos = m_rpos.load(std::memory_order_acquire);
+		u32 rpos = rpos_start;
 
 		u32 end = m_buffer_size - rpos;
 		if (end > frames_to_read)
@@ -347,21 +349,16 @@ void AudioStream::StereoSampleReaderImpl(SampleType* dest, const SampleType* src
 
 void AudioStream::InternalWriteFrames(const SampleType* data, u32 num_frames)
 {
-	const u32 free = m_buffer_size - GetBufferedFramesRelaxed();
+	u32 wpos = m_wpos.load(std::memory_order_relaxed);
+	const u32 rpos = m_rpos.load(std::memory_order_acquire);
+	const u32 free = (wpos >= rpos) ? (m_buffer_size - (wpos - rpos)) : (rpos - wpos);
 	if (free <= num_frames)
 	{
 		if (IsStretchEnabled())
-		{
 			StretchOverrun();
-		}
-		else
-		{
-			LOG_UNDERRUN("Buffer overrun, chunk dropped");
-			return;
-		}
+		LOG_UNDERRUN("Buffer overrun, chunk dropped");
+		return;
 	}
-
-	u32 wpos = m_wpos.load(std::memory_order_acquire);
 
 	// wrapping around the end of the buffer?
 	if ((m_buffer_size - wpos) <= num_frames)
@@ -774,9 +771,8 @@ void AudioStream::StretchOverrun()
 	// Produced more frames than can fit in the buffer.
 	m_stretch_reset.fetch_add(1, std::memory_order_relaxed);
 
-	// Drop two packets to give the time stretcher a bit more time to slow things down.
-	const u32 discard = CHUNK_SIZE * 2;
-	m_rpos.store((m_rpos.load(std::memory_order_acquire) + discard) % m_buffer_size, std::memory_order_release);
+	// Drop the incoming chunk in InternalWriteFrames. The output thread may
+	// still be copying queued frames and owns the read position.
 }
 
 void AudioStreamParameters::LoadSave(SettingsWrapper& wrap, const char* section)
