@@ -11191,21 +11191,20 @@ int GSRendererHW::IsScalingDraw(GSTextureCache::Source* src, bool no_gaps)
 
 ClearType GSRendererHW::IsConstantDirectWriteMemClear()
 {
-	const bool direct_draw = (m_vt.m_primclass == GS_SPRITE_CLASS) || (m_vt.m_primclass == GS_TRIANGLE_CLASS && (m_index->tail % 6) == 0 && TrianglesAreQuads());
-	// Constant Direct Write without texture/test/blending (aka a GS mem clear)
-	if (direct_draw && !PRIM->TME // Direct write
-		&& !(m_draw_env->SCANMSK.MSK & 2) && !m_cached_ctx.TEST.ATE // no alpha test
-		&& !m_cached_ctx.TEST.DATE // no destination alpha test
-		&& (!m_cached_ctx.TEST.ZTE || m_cached_ctx.TEST.ZTST == ZTST_ALWAYS) // no depth test
-		&& (m_vt.m_eq.rgba == 0xFFFF || m_vertex->next == 2) // constant color write
-		&& (!PRIM->FGE || m_vt.m_min.p.w == 255.0f)) // No fog effect
-	{
-		if ((PRIM->ABE && !m_context->ALPHA.IsOpaque()) || (m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk))
-			return ClearWithDraw;
+	// Reject draws which cannot clear memory before inspecting the triangle vertices.
+	if (PRIM->TME || (m_draw_env->SCANMSK.MSK & 2) || m_cached_ctx.TEST.ATE || m_cached_ctx.TEST.DATE ||
+		(m_cached_ctx.TEST.ZTE && m_cached_ctx.TEST.ZTST != ZTST_ALWAYS) ||
+		(m_vt.m_eq.rgba != 0xFFFF && m_vertex->next != 2) || (PRIM->FGE && m_vt.m_min.p.w != 255.0f))
+		return NotClear;
 
-		return NormalClear;
-	}
-	return NotClear;
+	if (m_vt.m_primclass != GS_SPRITE_CLASS &&
+		(m_vt.m_primclass != GS_TRIANGLE_CLASS || (m_index->tail % 6) != 0 || !TrianglesAreQuads()))
+		return NotClear;
+
+	if ((PRIM->ABE && !m_context->ALPHA.IsOpaque()) || (m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk))
+		return ClearWithDraw;
+
+	return NormalClear;
 }
 
 u32 GSRendererHW::GetConstantDirectWriteMemClearColor() const
