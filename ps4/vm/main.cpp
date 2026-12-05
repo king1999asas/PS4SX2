@@ -41,6 +41,7 @@
 #include "ps4/core/GSProfilePS4.h"
 #include "HostPollGate.h"
 #include "GameMenu.h"
+#include "PrimalLauncher.h"
 #include "InGameMenuState.h"
 #include "SIO/Sio.h"
 #include "SessionLogs.h"
@@ -3156,6 +3157,13 @@ int main()
 	else if (s_game_session && !UsbLog::SyncFinalMetadata(final_archive.directory))
 		std::fprintf(stderr, "Session archive: final session metadata remains in internal archive %s\n",
 			final_archive.directory);
+	if (PS4Primal::ExecRequested())
+	{
+		// Combined package (PS4SX2 + Sony's emulator): replace this process with the
+		// emulator; it reads the chosen game from /data/ps2launcher/juego.txt.
+		const int exec_result = sceSystemServiceLoadExec(PS4Primal::ExecPath(), nullptr);
+		std::fprintf(stderr, "Primal exec failed: %#x\n", static_cast<unsigned>(exec_result));
+	}
 	if (relaunch_main_menu)
 	{
 		// VM teardown closes Vulkan/VideoOut resources. Reinitializing them in the

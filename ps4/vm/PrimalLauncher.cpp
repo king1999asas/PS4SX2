@@ -41,6 +41,8 @@ namespace PS4Primal
 		constexpr const char* TitleIdFile = "/data/PS4SX2/primal-titleid.txt";
 		constexpr const char* DefaultTitleId = "SLUS99999";
 		constexpr int32_t ParamIdLanguage = 1;
+		constexpr const char* BundledEboot = "/app0/primal/eboot.bin";
+		bool s_exec_requested = false;
 
 		std::string ReadText(const std::string& path, size_t limit)
 		{
@@ -169,6 +171,21 @@ namespace PS4Primal
 		return id.size() == 9 ? id : std::string(DefaultTitleId);
 	}
 
+	bool Bundled()
+	{
+		return access(BundledEboot, F_OK) == 0;
+	}
+
+	bool ExecRequested()
+	{
+		return s_exec_requested;
+	}
+
+	const char* ExecPath()
+	{
+		return BundledEboot;
+	}
+
 	bool Launch(const std::string& image_path, const std::string& serial, const std::string& name, std::string& message)
 	{
 		mkdir(LauncherDirectory, 0777);
@@ -191,6 +208,15 @@ namespace PS4Primal
 			message = "No se pudo escribir /data/ps2launcher/juego.txt.";
 			ProbeLog("Primal: could not write %s\n", GameFile);
 			return false;
+		}
+		if (Bundled())
+		{
+			// Combined package: main() execs the emulator once the launcher has closed.
+			s_exec_requested = true;
+			ProbeLog("Primal: %s serial=%s config=%s user=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
+				known ? "yes" : "no", user.empty() ? "no" : "yes", BundledEboot);
+			message = "Abriendo " + name + " con Primal...";
+			return true;
 		}
 		int32_t user_id = 0;
 		sceUserServiceGetInitialUser(&user_id);

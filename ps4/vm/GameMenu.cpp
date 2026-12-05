@@ -2279,6 +2279,13 @@ namespace PS4GameMenu
 							SavePathList(RecentFile, recent);
 						}
 						status = message;
+						if (PS4Primal::ExecRequested())
+						{
+							// Combined package: close the library; main() starts the emulator.
+							Present(selected, status, connected, false, false, false);
+							path.clear();
+							break;
+						}
 					}
 					path.clear();
 					Present(selected, status, connected, false, false, false);
