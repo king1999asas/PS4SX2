@@ -194,8 +194,10 @@ namespace PS4Primal
 		if (!serial.empty())
 			text += "--ps2-title-id=" + serial + "\n";
 		text += std::string("--ps2-lang=") + LanguageName() + "\n";
-		// The emulator's own log, for problems reported from the console.
-		text += "--emulog-file=1\n--path-emulog=\"/data/ps2launcher\"\n";
+		// The emulator's own log only when asked for (/data/PS4SX2/vm-primal-log):
+		// writing it while a game streams from disc can cause hitches.
+		text += "--path-emulog=\"/data/ps2launcher\"\n";
+		text += access("/data/PS4SX2/vm-primal-log", F_OK) == 0 ? "--emulog-file=1\n" : "--emulog-file=0\n";
 		const char* known = serial.empty() ? nullptr : KnownConfig(serial);
 		if (known)
 			text += std::string("# Ajustes conocidos para ") + serial + "\n" + known;
