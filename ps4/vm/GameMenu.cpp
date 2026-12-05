@@ -6,6 +6,7 @@
 #include "CoverDownload.h"
 #include "GameHackingCheats.h"
 #include "ReleaseCheck.h"
+#include "PrimalLauncher.h"
 #include "GameDatabase.h"
 #include "GameList.h"
 #include "Patch.h"
@@ -53,6 +54,12 @@ namespace PS4GameMenu
 		constexpr const char* CoversDirectory = "/data/PS4SX2/covers";
 		constexpr const char* FavoritesFile = "/data/PS4SX2/favorites.txt";
 		constexpr const char* RecentFile = "/data/PS4SX2/recent.txt";
+		// Extra games folder chosen in Settings (USB or internal), scanned with Directory.
+		constexpr const char* GamesFolderFile = "/data/PS4SX2/games-folder.txt";
+		// Folder browser cards: the Settings entry, "use this folder" and folders.
+		constexpr const char* GamesFolderPath = "ps4sx2://games-folder";
+		constexpr const char* UseFolderPath = "ps4sx2://use-folder";
+		constexpr const char* FolderPrefix = "ps4sx2://folder/"; // + absolute path; empty = drive list
 		constexpr const char* BiosDirectory = "/data/PS4SX2/bios";
 		// Library card that boots the PS2 BIOS with no disc (original system menu).
 		// Not a real file path; Select() returns an empty path for it.
@@ -71,6 +78,7 @@ namespace PS4GameMenu
 			Favorites,
 			Settings,
 			Cheats, // opened with OPTIONS on a game; not part of the sidebar
+			Folders, // games folder browser, opened from Settings; not part of the sidebar
 		};
 		struct CoverImage
 		{
@@ -311,10 +319,50 @@ namespace PS4GameMenu
 			return texture;
 		}
 
+		bool IsGameImageName(const std::string& name)
+		{
+			const size_t dot = name.find_last_of('.');
+			if (name.empty() || name[0] == '.' || dot == std::string::npos)
+				return false;
+			std::string extension = name.substr(dot);
+			std::transform(extension.begin(), extension.end(), extension.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return extension == ".iso" || extension == ".bin" || extension == ".chd";
+		}
+
+		std::string CustomGamesFolder()
+		{
+			std::string folder;
+			if (FILE* file = std::fopen(GamesFolderFile, "rb"))
+			{
+				char line[1024];
+				if (std::fgets(line, sizeof(line), file))
+					folder = line;
+				std::fclose(file);
+			}
+			while (!folder.empty() && (folder.back() == '\n' || folder.back() == '\r' || folder.back() == '/'))
+				folder.pop_back();
+			return folder;
+		}
+
+		bool SaveGamesFolder(const std::string& folder)
+		{
+			FILE* file = std::fopen(GamesFolderFile, "wb");
+			if (!file)
+				return false;
+			const bool ok = std::fprintf(file, "%s\n", folder.c_str()) >= 0;
+			return std::fclose(file) == 0 && ok;
+		}
+
 		std::vector<Item> Scan()
 		{
 			std::vector<Item> items;
-			if (DIR* dir = opendir(Directory))
+			std::vector<std::string> folders{Directory};
+			const std::string custom = CustomGamesFolder();
+			if (!custom.empty() && custom != Directory)
+				folders.push_back(custom);
+			for (const std::string& folder : folders)
+			if (DIR* dir = opendir(folder.c_str()))
 			{
 				while (dirent* entry = readdir(dir))
 				{
@@ -327,7 +375,7 @@ namespace PS4GameMenu
 						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 					if (extension != ".iso" && extension != ".bin" && extension != ".chd")
 						continue;
-					const std::string path = std::string(Directory) + "/" + name;
+					const std::string path = folder + "/" + name;
 					struct stat info{};
 					if (stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0)
 					{
@@ -341,8 +389,85 @@ namespace PS4GameMenu
 				closedir(dir);
 			}
 			std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.name < b.name; });
-			ProbeLog("Game menu: found %zu .iso/.bin/.chd files in %s\n", items.size(), Directory);
+			ProbeLog("Game menu: found %zu .iso/.bin/.chd files in %s%s%s\n", items.size(), Directory,
+				folders.size() > 1 ? " and " : "", folders.size() > 1 ? folders[1].c_str() : "");
 			return items;
+		}
+
+		size_t CountGames(const std::string& folder)
+		{
+			size_t count = 0;
+			if (DIR* dir = opendir(folder.c_str()))
+			{
+				while (dirent* entry = readdir(dir))
+					if (IsGameImageName(entry->d_name))
+						++count;
+				closedir(dir);
+			}
+			return count;
+		}
+
+		// Parent shown by the browser: above a drive (/mnt/usbN, /data) is the drive list.
+		std::string ParentFolder(const std::string& folder)
+		{
+			const size_t slash = folder.find_last_of('/');
+			if (slash == std::string::npos || slash == 0)
+				return {};
+			std::string parent = folder.substr(0, slash);
+			return parent == "/mnt" ? std::string() : parent;
+		}
+
+		std::vector<Item> BuildFolderItems(const std::string& folder)
+		{
+			std::vector<Item> items;
+			const auto card = [&](std::string name, std::string path, std::string detail, std::string help) {
+				Item item{std::move(name), std::move(path), {}, false};
+				item.detail = std::move(detail);
+				item.help = std::move(help);
+				items.push_back(std::move(item));
+			};
+			if (folder.empty())
+			{
+				for (int i = 0; i < 8; ++i)
+				{
+					const std::string root = "/mnt/usb" + std::to_string(i);
+					if (DIR* dir = opendir(root.c_str()))
+					{
+						closedir(dir);
+						card("USB " + std::to_string(i), FolderPrefix + root, "Abrir", root);
+					}
+				}
+				card("Disco interno", std::string(FolderPrefix) + "/data", "Abrir", "/data");
+				card("Carpeta de PS4SX2", std::string(FolderPrefix) + Directory, "Abrir", Directory);
+				return items;
+			}
+			const size_t games = CountGames(folder);
+			card("Usar esta carpeta", UseFolderPath, games == 1 ? "1 juego" : std::to_string(games) + " juegos", folder);
+			const std::string parent = ParentFolder(folder);
+			card("Subir", FolderPrefix + parent, "Atrás", parent.empty() ? "Lista de unidades" : parent);
+			std::vector<std::string> names;
+			if (DIR* dir = opendir(folder.c_str()))
+			{
+				while (dirent* entry = readdir(dir))
+				{
+					const std::string name(entry->d_name);
+					if (name.empty() || name[0] == '.' || names.size() >= 400)
+						continue;
+					struct stat info{};
+					if (stat((folder + "/" + name).c_str(), &info) == 0 && S_ISDIR(info.st_mode))
+						names.push_back(name);
+				}
+				closedir(dir);
+			}
+			std::sort(names.begin(), names.end());
+			for (const std::string& name : names)
+				card(name, FolderPrefix + folder + "/" + name, "Abrir", folder + "/" + name);
+			return items;
+		}
+
+		bool IsFolderCard(const std::string& path)
+		{
+			return path == GamesFolderPath || path == UseFolderPath || path.rfind(FolderPrefix, 0) == 0;
 		}
 
 		bool ContainsPath(const std::vector<std::string>& paths, const std::string& path)
@@ -389,7 +514,7 @@ namespace PS4GameMenu
 		// Settings view. Each option is stored as the marker files that main.cpp
 		// reads, so it applies to the next game started from the launcher.
 		constexpr const char* SettingPrefix = "ps4sx2://setting/";
-		constexpr size_t SettingCount = 18;
+		constexpr size_t SettingCount = 19;
 		// Settings from here on apply to every game (not saved per game).
 		constexpr size_t FirstGlobalSetting = 16;
 		struct LauncherSetting
@@ -436,6 +561,8 @@ namespace PS4GameMenu
 				{"Alta", "Normal"}, 2},
 			{"Diagnóstico completo", "Para pruebas: logs completos con perfiles y copia al USB (20 partidas). Añade carga. Con No: un log pequeño de las 10 últimas.",
 				{"No", "Sí"}, 2},
+			{"Emulador de PS2", "Primal (Sony) abre las ISO de PS2 con el emulador de Sony, a través del PKG \"Lanzador PS2 (Primal)\" instalado aparte. Los juegos de PS1 siguen en PS4SX2.",
+				{"PS4SX2", "Primal (Sony)"}, 2},
 		};
 		bool IsGlobalSetting(size_t id) { return id >= FirstGlobalSetting; }
 		// Presets control EE timing and renderer scheduling. The effects filter,
@@ -506,9 +633,11 @@ namespace PS4GameMenu
 				case 14: return marked("vm-vk-worker") ? 1u : 0u;
 				case 15: return marked("vm-filter-glows-reflections") ? 2u : marked("vm-reduce-particles") ? 1u : 0u;
 				case 16: return marked("vm-no-thread-priority") ? 1u : 0u;
-				default:
+				case 17:
 					return marked("vm-ee-hotspots") || marked("vm-profile-perf") ||
 					       marked("vm-profile-ee") || marked("vm-profile-gs") || marked("vm-profile-ipu") ? 1u : 0u;
+				case 18: return marked("vm-use-primal") ? 1u : 0u;
+				default: return 0u;
 			}
 		}
 		template <typename WriteMarker>
@@ -564,7 +693,8 @@ namespace PS4GameMenu
 					set("vm-filter-glows-reflections", value == 2);
 					break;
 				case 16: set("vm-no-thread-priority", value == 1); break;
-				default:
+				case 18: set("vm-use-primal", value == 1); break;
+				case 17:
 					set("vm-no-ee-hotspots", false);
 					set("vm-no-perf-profile", false);
 					set("vm-no-ee-profile", false);
@@ -1222,6 +1352,12 @@ namespace PS4GameMenu
 							items.push_back(item);
 					if (!editor.disc.serial.empty())
 						items.push_back(editor.disc);
+					const std::string folder = CustomGamesFolder();
+					Item folder_item{"Carpeta de juegos", GamesFolderPath, {}, false};
+					folder_item.detail = folder.empty() ? "Sin elegir" : folder;
+					folder_item.help = "Elige la carpeta (USB o disco interno) donde tienes tus ISO. "
+					                   "Sus juegos salen en la Biblioteca junto a /data/PS4SX2/roms.";
+					items.push_back(std::move(folder_item));
 				}
 				for (size_t id = game.serial.empty() ? FirstGlobalSetting : 0;
 					id < (game.serial.empty() ? SettingCount : FirstGlobalSetting); ++id)
@@ -1270,7 +1406,7 @@ namespace PS4GameMenu
 				                      view == LibraryView::Recent    ? "Aún no has jugado a nada" :
 				                      view == LibraryView::Favorites ? "No tienes juegos favoritos (Cuadrado añade uno)" :
 				                      view == LibraryView::Settings  ? "No hay ajustes disponibles" :
-				                                                       "No hay juegos. Copia tus ISO, BIN o CHD a /data/PS4SX2/roms";
+				                                                       "No hay juegos. Elige tu carpeta en Ajustes > Carpeta de juegos o copia tus ISO a /data/PS4SX2/roms";
 				items.push_back({message, {}, {}, false});
 			}
 			return items;
@@ -1549,6 +1685,7 @@ namespace PS4GameMenu
 		MigrateSettings();
 		InitializeDefaultProfile();
 		InstallBundledPatches();
+		PS4Primal::ExportLogs();
 		// (AI-assisted) Query the public release endpoint asynchronously. The
 		// launcher remains usable while DNS/HTTPS is in progress.
 		PS4Release::Start();
@@ -1662,6 +1799,23 @@ namespace PS4GameMenu
 			Publish(items, view);
 			status.clear();
 		};
+		// Games folder browser (Settings > Carpeta de juegos).
+		std::string browse_folder;
+		size_t folder_return_selected = 0;
+		const auto show_folders = [&](const std::string& folder) {
+			browse_folder = folder;
+			view = LibraryView::Folders;
+			items = BuildFolderItems(folder);
+			selected = 0;
+			Publish(items, view);
+			status = folder.empty() ? "Elige la unidad donde están tus juegos." : folder;
+		};
+		const auto close_folders = [&]() {
+			view = LibraryView::Settings;
+			items = BuildView(library, view, favorites, recent, editor);
+			selected = std::min(folder_return_selected, items.empty() ? size_t{0} : items.size() - 1);
+			Publish(items, view);
+		};
 		// Library refreshes now begin a serialized cover queue. The UI remains
 		// responsive while each native HTTPS request completes in its own thread.
 		pump_library_cover();
@@ -1687,7 +1841,7 @@ namespace PS4GameMenu
 					if (item.serial == library_cover.Serial() && !item.cover)
 						item.cover = LoadCover(item.name + ".iso");
 				}
-				if (view != LibraryView::Disc && view != LibraryView::Cheats)
+				if (view != LibraryView::Disc && view != LibraryView::Cheats && view != LibraryView::Folders)
 				{
 					items = BuildView(library, view, favorites, recent, editor);
 					Publish(items, view);
@@ -1815,6 +1969,44 @@ namespace PS4GameMenu
 				Threading::Sleep(16);
 				continue;
 			}
+			if (view == LibraryView::Folders &&
+				(pressed & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_CROSS | ORBIS_PAD_BUTTON_TRIANGLE)))
+			{
+				if (pressed & ORBIS_PAD_BUTTON_CIRCLE)
+				{
+					if (browse_folder.empty())
+					{
+						close_folders();
+						status.clear();
+					}
+					else
+						show_folders(ParentFolder(browse_folder));
+				}
+				else if (pressed & ORBIS_PAD_BUTTON_TRIANGLE)
+					show_folders(browse_folder);
+				else if (selected < items.size() && items[selected].path == UseFolderPath)
+				{
+					const std::string folder = browse_folder;
+					if (!SaveGamesFolder(folder))
+						status = "No se pudo guardar la carpeta de juegos.";
+					else
+					{
+						library = Scan();
+						library_cover_index = 0;
+						pump_library_cover();
+						close_folders();
+						const size_t games = CountGames(folder);
+						status = "Carpeta de juegos: " + folder + " (" + std::to_string(games) +
+						         (games == 1 ? " juego). Ya está en la Biblioteca." : " juegos). Ya están en la Biblioteca.");
+						ProbeLog("Game menu: games folder -> %s (%zu images)\n", folder.c_str(), games);
+					}
+				}
+				else if (selected < items.size() && items[selected].path.rfind(FolderPrefix, 0) == 0)
+					show_folders(items[selected].path.substr(std::strlen(FolderPrefix)));
+				Present(selected, status, connected, false, false, false);
+				Threading::Sleep(16);
+				continue;
+			}
 			if ((pressed & ORBIS_PAD_BUTTON_OPTIONS) && !sidebar_focused &&
 				(view == LibraryView::Library || view == LibraryView::Recent || view == LibraryView::Favorites) &&
 				selected < items.size())
@@ -1857,7 +2049,8 @@ namespace PS4GameMenu
 				Publish(items, view);
 				status.clear();
 			}
-			if ((pressed & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)) && view != LibraryView::Cheats)
+			if ((pressed & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)) && view != LibraryView::Cheats &&
+				view != LibraryView::Folders)
 			{
 				constexpr unsigned view_count = 5;
 				unsigned next = static_cast<unsigned>(view);
@@ -1902,7 +2095,7 @@ namespace PS4GameMenu
 					const size_t row = selected / GridColumns;
 					const size_t row_count = (items.size() + GridColumns - 1) / GridColumns;
 					if (navigation == ORBIS_PAD_BUTTON_LEFT && column == 0)
-						sidebar_focused = view != LibraryView::Cheats;
+						sidebar_focused = view != LibraryView::Cheats && view != LibraryView::Folders;
 					else if (navigation == ORBIS_PAD_BUTTON_LEFT)
 						--selected;
 					else if (navigation == ORBIS_PAD_BUTTON_RIGHT && column + 1 < GridColumns && selected + 1 < items.size())
@@ -1920,7 +2113,7 @@ namespace PS4GameMenu
 			{
 				const std::string selected_path = items[selected].path;
 				if (!selected_path.empty() && selected_path != BiosEntryPath && !IsSettingPath(selected_path) &&
-					view != LibraryView::Cheats && view != LibraryView::Settings)
+					view != LibraryView::Cheats && view != LibraryView::Settings && view != LibraryView::Folders)
 				{
 					const auto found = std::find(favorites.begin(), favorites.end(), selected_path);
 					const bool removing = found != favorites.end();
@@ -1976,6 +2169,18 @@ namespace PS4GameMenu
 						}
 					}
 					refresh_cheats(true);
+					Present(selected, status, connected, false, false, false);
+					Threading::Sleep(16);
+					continue;
+				}
+				if (view == LibraryView::Settings && items[selected].path == GamesFolderPath)
+				{
+					folder_return_selected = selected;
+					const std::string folder = CustomGamesFolder();
+					DIR* current = folder.empty() ? nullptr : opendir(folder.c_str());
+					if (current)
+						closedir(current);
+					show_folders(current ? folder : std::string());
 					Present(selected, status, connected, false, false, false);
 					Threading::Sleep(16);
 					continue;
@@ -2050,6 +2255,36 @@ namespace PS4GameMenu
 					                                         "No game is available in this view.";
 				else if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0)
 					status = "Archivo no disponible. Pulsa Triángulo para recargar la biblioteca.";
+				else if (Marker("vm-use-primal") && items[selected].platform != GamePlatform::PS1)
+				{
+					// Settings > Emulador de PS2 = Primal: Sony's emulator boots the image
+					// through the separately installed launcher package.
+					std::string extension = path.size() >= 4 ? path.substr(path.size() - 4) : std::string();
+					std::transform(extension.begin(), extension.end(), extension.begin(),
+						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+					if (extension != ".iso")
+						status = "Primal solo abre imágenes ISO. Para este juego pon Ajustes > Emulador de PS2: PS4SX2.";
+					else
+					{
+						Present(selected, "Abriendo Primal...", connected, false, false, false);
+						while (scePadReadState(pad, &data) == 0 && data.connected && (data.buttons & ORBIS_PAD_BUTTON_CROSS))
+							Threading::Sleep(16);
+						std::string message;
+						if (PS4Primal::Launch(path, items[selected].serial, items[selected].name, message))
+						{
+							recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
+							recent.insert(recent.begin(), path);
+							if (recent.size() > 24)
+								recent.resize(24);
+							SavePathList(RecentFile, recent);
+						}
+						status = message;
+					}
+					path.clear();
+					Present(selected, status, connected, false, false, false);
+					Threading::Sleep(16);
+					continue;
+				}
 				else
 				{
 					// (AI-assisted) Keep an unreadable/unsupported image in the launcher
@@ -2578,6 +2813,20 @@ namespace PS4GameMenu
 					text(x + 22, y + card_h - 22, 16, faint,
 						s_items[index].path == CheatSearchPath ? "X: buscar" : "X: activar / desactivar");
 				}
+				else if (IsFolderCard(s_items[index].path))
+				{
+					const std::string& card_path = s_items[index].path;
+					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(18, 53, 86, 255) : card_bg, 7);
+					draw->AddText(font, 24 * scale, point(x + 22, y + 26), white, s_items[index].name.c_str(), nullptr,
+						(card_w - 44) * scale);
+					fill(x + 20, y + 140, card_w - 40, 60, card_path == UseFolderPath ? IM_COL32(46, 170, 92, focused ? 255 : 190) :
+						IM_COL32(45, 153, 255, focused ? 255 : 170), 12);
+					centered_text(x + card_w * 0.5f, y + 180, 21, white, fit(s_items[index].detail, 21, card_w - 60).c_str());
+					draw->AddText(font, 16 * scale, point(x + 22, y + 226), muted, s_items[index].help.c_str(), nullptr,
+						(card_w - 44) * scale);
+					text(x + 22, y + card_h - 22, 16, faint, card_path == UseFolderPath ? "X: usar esta carpeta" :
+						card_path == GamesFolderPath ? "X: elegir carpeta" : "X: abrir");
+				}
 				else if (s_items[index].path == BiosEntryPath)
 				{
 					text(x + 24, y + card_h - 74, 24, white, "Menú de PS2");
@@ -2603,9 +2852,19 @@ namespace PS4GameMenu
 		const bool settings_view = s_library_view == LibraryView::Settings;
 		const bool editing_game = settings_view && IsSettingPath(current.path) && !IsGlobalSetting(SettingIndex(current.path));
 		const bool cheats_view = s_library_view == LibraryView::Cheats;
+		const bool folders_view = s_library_view == LibraryView::Folders;
 		image("controle_x", 346, 1001, 30, 30);
-		text(384, 1023, 16, white, cheats_view || (settings_view && IsSettingPath(current.path)) ? "Cambiar" : settings_view ? "Ajustar juego" : "Jugar");
-		if (cheats_view)
+		text(384, 1023, 16, white, folders_view ? (current.path == UseFolderPath ? "Usar carpeta" : "Abrir") :
+			settings_view && current.path == GamesFolderPath ? "Elegir carpeta" :
+			cheats_view || (settings_view && IsSettingPath(current.path)) ? "Cambiar" : settings_view ? "Ajustar juego" : "Jugar");
+		if (folders_view)
+		{
+			image("controle_triangulo", 500, 1001, 30, 30);
+			text(538, 1023, 16, white, "Actualizar");
+			image("controle_bola", 760, 1001, 30, 30);
+			text(798, 1023, 16, white, "Atrás");
+		}
+		else if (cheats_view)
 		{
 			image("controle_triangulo", 500, 1001, 30, 30);
 			text(538, 1023, 16, white, "Buscar en internet");
@@ -2621,14 +2880,14 @@ namespace PS4GameMenu
 		// Disc has no favorite action: use the next Library slots without an empty gap.
 		const float refresh_x = disc_view ? 500.0f : 760.0f;
 		const float exit_x = disc_view ? 760.0f : 1035.0f;
-		if (!cheats_view)
+		if (!cheats_view && !folders_view)
 		{
 			image("controle_triangulo", refresh_x, 1001, 30, 30);
 			text(refresh_x + 38, 1023, 16, white, disc_view ? "Comprobar disco" : "Recargar biblioteca");
 			image("controle_bola", exit_x, 1001, 30, 30);
 			text(exit_x + 38, 1023, 16, muted, editing_game ? "Volver" : "Salir");
 		}
-		if (!cheats_view && !disc_view && s_library_view != LibraryView::Settings)
+		if (!cheats_view && !folders_view && !disc_view && s_library_view != LibraryView::Settings)
 		{
 			image("controle_options", 1230, 1001, 45, 32);
 			text(1284, 1023, 16, current.platform == GamePlatform::PS2 && current.crc != 0 ? white : muted, "Trucos");

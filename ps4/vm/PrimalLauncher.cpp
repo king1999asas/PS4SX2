@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0+
+// (AI-assisted) See PrimalLauncher.h. The Sony emulator itself is never part of
+// this project: it lives only in the launcher package the user builds locally.
+#include "PrimalLauncher.h"
+#include "PrimalConfigs.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+
+extern void ProbeLog(const char* format, ...);
+
+// Declared here instead of through the Orbis headers so the parameter block's
+// layout (LightningMods' LncAppParam, as used by Itemzflow) is explicit.
+extern "C" {
+struct PS4PrimalLncAppParam
+{
+	uint32_t size;
+	uint32_t user_id;
+	uint32_t app_opt;
+	uint64_t crash_report;
+	uint32_t check_flag; // 2: skip the system update check
+};
+int32_t sceLncUtilLaunchApp(const char* title_id, const char* argv[], PS4PrimalLncAppParam* param);
+int32_t sceSystemServiceParamGetInt(int32_t param_id, int32_t* value);
+int32_t sceUserServiceGetInitialUser(int32_t* user_id);
+}
+
+namespace PS4Primal
+{
+	namespace
+	{
+		constexpr const char* LauncherDirectory = "/data/ps2launcher";
+		constexpr const char* GameFile = "/data/ps2launcher/juego.txt";
+		constexpr const char* UserConfigDirectory = "/data/PS4SX2/primal";
+		constexpr const char* TitleIdFile = "/data/PS4SX2/primal-titleid.txt";
+		constexpr const char* DefaultTitleId = "SLUS99999";
+		constexpr int32_t ParamIdLanguage = 1;
+
+		std::string ReadText(const std::string& path, size_t limit)
+		{
+			std::string text;
+			if (FILE* file = std::fopen(path.c_str(), "rb"))
+			{
+				char buffer[4096];
+				size_t read = 0;
+				while (text.size() < limit && (read = std::fread(buffer, 1, sizeof(buffer), file)) > 0)
+					text.append(buffer, read);
+				std::fclose(file);
+			}
+			if (text.size() > limit)
+				text.resize(limit);
+			return text;
+		}
+
+		bool WriteText(const char* path, const std::string& text)
+		{
+			const std::string temporary = std::string(path) + ".tmp";
+			FILE* file = std::fopen(temporary.c_str(), "wb");
+			if (!file)
+				return false;
+			bool ok = std::fwrite(text.data(), 1, text.size(), file) == text.size();
+			ok = std::fclose(file) == 0 && ok;
+			if (ok)
+			{
+				std::remove(path);
+				ok = std::rename(temporary.c_str(), path) == 0;
+			}
+			if (!ok)
+				std::remove(temporary.c_str());
+			return ok;
+		}
+
+		// Names accepted by the emulator's --ps2-lang, from the PS4 system language.
+		const char* LanguageName()
+		{
+			int32_t language = -1;
+			if (sceSystemServiceParamGetInt(ParamIdLanguage, &language) != 0)
+				return "system";
+			switch (language)
+			{
+				case 0: return "japanese";
+				case 1: return "english";
+				case 2: case 22: return "french";
+				case 3: case 20: return "spanish";
+				case 4: return "german";
+				case 5: return "italian";
+				case 6: return "dutch";
+				case 7: return "portuguese";
+				case 8: return "russian";
+				case 9: return "korean";
+				case 10: return "traditonal-chinese"; // the emulator's own spelling
+				case 11: return "simplified-chinese";
+				case 12: return "finnish";
+				case 13: return "swedish";
+				case 14: return "danish";
+				case 15: return "norwegian";
+				case 16: return "polish";
+				case 17: return "portuguese-brazil";
+				case 18: return "english-uk";
+				default: return "system";
+			}
+		}
+
+		const char* KnownConfig(const std::string& serial)
+		{
+			for (const GameConfig& config : GameConfigs)
+			{
+				if (serial == config.serial)
+					return config.lines;
+			}
+			return nullptr;
+		}
+
+		bool CopyFile(const std::string& from, const std::string& to)
+		{
+			FILE* in = std::fopen(from.c_str(), "rb");
+			if (!in)
+				return false;
+			FILE* out = std::fopen(to.c_str(), "wb");
+			if (!out)
+			{
+				std::fclose(in);
+				return false;
+			}
+			char buffer[64 * 1024];
+			size_t read = 0;
+			bool ok = true;
+			while (ok && (read = std::fread(buffer, 1, sizeof(buffer), in)) > 0)
+				ok = std::fwrite(buffer, 1, read, out) == read;
+			std::fclose(in);
+			return std::fclose(out) == 0 && ok;
+		}
+	} // namespace
+
+	std::string LauncherTitleId()
+	{
+		std::string id = ReadText(TitleIdFile, 64);
+		while (!id.empty() && (id.back() == '\n' || id.back() == '\r' || id.back() == ' '))
+			id.pop_back();
+		return id.size() == 9 ? id : std::string(DefaultTitleId);
+	}
+
+	bool Launch(const std::string& image_path, const std::string& serial, const std::string& name, std::string& message)
+	{
+		mkdir(LauncherDirectory, 0777);
+		std::string text = "# Escrito por PS4SX2: " + name + "\n";
+		text += "--image-disc1=\"" + image_path + "\"\n";
+		if (!serial.empty())
+			text += "--ps2-title-id=" + serial + "\n";
+		text += std::string("--ps2-lang=") + LanguageName() + "\n";
+		// The emulator's own log, for problems reported from the console.
+		text += "--emulog-file=1\n--path-emulog=\"/data/ps2launcher\"\n";
+		const char* known = serial.empty() ? nullptr : KnownConfig(serial);
+		if (known)
+			text += std::string("# Ajustes conocidos para ") + serial + "\n" + known;
+		const std::string user = serial.empty() ? std::string() :
+		                         ReadText(std::string(UserConfigDirectory) + "/" + serial + ".txt", 16 * 1024);
+		if (!user.empty())
+			text += "# Ajustes propios (" + std::string(UserConfigDirectory) + "/" + serial + ".txt)\n" + user + "\n";
+		if (!WriteText(GameFile, text))
+		{
+			message = "No se pudo escribir /data/ps2launcher/juego.txt.";
+			ProbeLog("Primal: could not write %s\n", GameFile);
+			return false;
+		}
+		int32_t user_id = 0;
+		sceUserServiceGetInitialUser(&user_id);
+		PS4PrimalLncAppParam param{};
+		param.size = sizeof(param);
+		param.user_id = static_cast<uint32_t>(user_id);
+		param.check_flag = 2;
+		const std::string title_id = LauncherTitleId();
+		const int32_t result = sceLncUtilLaunchApp(title_id.c_str(), nullptr, &param);
+		ProbeLog("Primal: %s serial=%s config=%s user=%s launch %s -> %#x\n", image_path.c_str(), serial.c_str(),
+			known ? "yes" : "no", user.empty() ? "no" : "yes", title_id.c_str(), static_cast<unsigned>(result));
+		if (result < 0)
+		{
+			const unsigned code = static_cast<unsigned>(result);
+			char detail[160];
+			if (code == 0x80940031u || code == 0x80940005u)
+				std::snprintf(detail, sizeof(detail), "No está instalado el PKG \"Lanzador PS2 (Primal)\" (%s).", title_id.c_str());
+			else if (code == 0x8094000cu)
+				std::snprintf(detail, sizeof(detail), "Primal ya está abierto: ciérralo desde el menú de la PS4 y vuelve a probar.");
+			else
+				std::snprintf(detail, sizeof(detail), "No se pudo abrir Primal (error %#x).", code);
+			message = detail;
+			return false;
+		}
+		message = "Abriendo " + name + " con Primal...";
+		return true;
+	}
+
+	void ExportLogs()
+	{
+		DIR* source = opendir(LauncherDirectory);
+		if (!source)
+			return;
+		std::string target;
+		for (int i = 0; i < 8 && target.empty(); ++i)
+		{
+			const std::string logs = "/mnt/usb" + std::to_string(i) + "/logs";
+			struct stat info{};
+			if (stat(logs.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && access(logs.c_str(), W_OK) == 0)
+				target = logs + "/primal";
+		}
+		if (target.empty())
+		{
+			closedir(source);
+			return;
+		}
+		mkdir(target.c_str(), 0777);
+		unsigned copied = 0;
+		while (dirent* entry = readdir(source))
+		{
+			const std::string name(entry->d_name);
+			if (name.size() < 5 || name.compare(name.size() - 4, 4, ".txt") != 0)
+				continue;
+			if (CopyFile(std::string(LauncherDirectory) + "/" + name, target + "/" + name))
+				++copied;
+		}
+		closedir(source);
+		ProbeLog("Primal: copied %u log/config files to %s\n", copied, target.c_str());
+	}
+} // namespace PS4Primal
