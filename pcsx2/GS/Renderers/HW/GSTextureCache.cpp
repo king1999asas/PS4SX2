@@ -5831,11 +5831,16 @@ GSTextureCache::Target* GSTextureCache::GetExactTarget(u32 BP, u32 BW, int type,
 GSTextureCache::Target* GSTextureCache::GetTargetWithSharedBits(u32 BP, u32 PSM) const
 {
 	auto& rts = m_dst[GSLocalMemory::m_psm[PSM].depth ? DepthStencil : RenderTarget];
+	const bool allow_inside = GSConfig.UserHacks_TextureInsideRt >= GSTextureInRtMode::InsideTargets;
 	for (auto it = rts.begin(); it != rts.end(); ++it) // Iterate targets from MRU to LRU.
 	{
 		Target* t = *it;
+		const u32 start_bp = t->m_TEX0.TBP0;
+		if (start_bp != BP && (!allow_inside || start_bp > BP))
+			continue;
+
 		const u32 t_psm = (t->HasValidAlpha()) ? t->m_TEX0.PSM & ~0x1 : t->m_TEX0.PSM;
-		if (GSUtil::HasSharedBits(PSM, t_psm) && (t->m_TEX0.TBP0 == BP || (GSConfig.UserHacks_TextureInsideRt >= GSTextureInRtMode::InsideTargets && t->m_TEX0.TBP0 < BP && t->UnwrappedEndBlock() > BP)))
+		if (GSUtil::HasSharedBits(PSM, t_psm) && (start_bp == BP || t->UnwrappedEndBlock() > BP))
 			return t;
 	}
 
