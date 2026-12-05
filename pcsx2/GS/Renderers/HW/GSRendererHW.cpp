@@ -10599,10 +10599,14 @@ bool GSRendererHW::DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_m
 	// support SSE4.1. If we somehow don't have a contiguous FBMSK, we're in trouble anyway...
 	const u32 frame_bits_written = 32 - std::countl_zero(~m_cached_ctx.FRAME.FBMSK & fm_mask);
 
-	// Keep Z if we have a target at this location already, or if Z is writing more bits than FRAME.
+	// An existing target only decides which buffer to keep when the bit counts tie.
 	const u32 z_bits_written = GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].trbpp;
-	const GSTextureCache::Target* ztgt = g_texture_cache->GetTargetWithSharedBits(m_cached_ctx.ZBUF.Block(), m_cached_ctx.ZBUF.PSM);
-	const bool keep_z = (ztgt && ztgt->m_valid_rgb && z_bits_written >= frame_bits_written) || (z_bits_written > frame_bits_written);
+	bool keep_z = z_bits_written > frame_bits_written;
+	if (z_bits_written == frame_bits_written)
+	{
+		const GSTextureCache::Target* ztgt = g_texture_cache->GetTargetWithSharedBits(m_cached_ctx.ZBUF.Block(), m_cached_ctx.ZBUF.PSM);
+		keep_z = ztgt && ztgt->m_valid_rgb;
+	}
 	GL_INS("HW: FRAME and ZBUF writing page-aligned same data, discarding %s", keep_z ? "FRAME" : "ZBUF");
 	if (keep_z)
 	{
