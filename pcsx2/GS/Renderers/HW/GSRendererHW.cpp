@@ -2102,14 +2102,10 @@ bool GSRendererHW::ContinueSplitClear()
 
 bool GSRendererHW::CheckNextDrawForSplitClear(const GSVector4i& r, u32* pages_covered_by_this_draw) const
 {
-	const u32 end_block = GSLocalMemory::GetEndBlockAddress(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, r);
+	const u32 start_block = m_cached_ctx.FRAME.Block();
+	const u32 end_block = GSLocalMemory::GetUnwrappedEndBlockAddress(start_block, m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, r);
 	if (pages_covered_by_this_draw)
-	{
-		if (end_block < m_cached_ctx.FRAME.Block())
-			*pages_covered_by_this_draw = (((GS_MAX_BLOCKS - end_block) + m_cached_ctx.FRAME.Block()) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
-		else
-			*pages_covered_by_this_draw = ((end_block - m_cached_ctx.FRAME.Block()) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
-	}
+		*pages_covered_by_this_draw = (end_block - start_block) / GS_BLOCKS_PER_PAGE + 1;
 
 	// must be changing FRAME
 	if (m_backed_up_ctx < 0 || (m_dirty_gs_regs & (1u << DIRTY_REG_FRAME)) == 0)
