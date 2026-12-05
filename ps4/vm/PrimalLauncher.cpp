@@ -24,7 +24,9 @@ struct PS4PrimalLncAppParam
 	uint64_t crash_report;
 	uint32_t check_flag; // 2: skip the system update check
 };
-int32_t sceLncUtilLaunchApp(const char* title_id, const char* argv[], PS4PrimalLncAppParam* param);
+// Not in the SDK's stub libraries: looked up at run time in libSceSystemService.
+int sceKernelLoadStartModule(const char* name, size_t argc, const void* argv, uint32_t flags, void* option, int* result);
+int sceKernelDlsym(int handle, const char* symbol, void** address);
 int32_t sceSystemServiceParamGetInt(int32_t param_id, int32_t* value);
 int32_t sceUserServiceGetInitialUser(int32_t* user_id);
 }
@@ -115,6 +117,29 @@ namespace PS4Primal
 			return nullptr;
 		}
 
+		using LaunchAppFunction = int32_t (*)(const char* title_id, const char* argv[], PS4PrimalLncAppParam* param);
+
+		LaunchAppFunction FindLaunchApp(const char*& name)
+		{
+			const int module = sceKernelLoadStartModule("/system/common/lib/libSceSystemService.sprx", 0, nullptr, 0, nullptr, nullptr);
+			if (module < 0)
+			{
+				ProbeLog("Primal: libSceSystemService load -> %#x\n", static_cast<unsigned>(module));
+				return nullptr;
+			}
+			for (const char* candidate : {"sceLncUtilLaunchApp", "sceSystemServiceLaunchApp"})
+			{
+				void* address = nullptr;
+				if (sceKernelDlsym(module, candidate, &address) == 0 && address)
+				{
+					name = candidate;
+					return reinterpret_cast<LaunchAppFunction>(address);
+				}
+			}
+			ProbeLog("Primal: no launch function in libSceSystemService (module %#x)\n", static_cast<unsigned>(module));
+			return nullptr;
+		}
+
 		bool CopyFile(const std::string& from, const std::string& to)
 		{
 			FILE* in = std::fopen(from.c_str(), "rb");
@@ -174,9 +199,16 @@ namespace PS4Primal
 		param.user_id = static_cast<uint32_t>(user_id);
 		param.check_flag = 2;
 		const std::string title_id = LauncherTitleId();
-		const int32_t result = sceLncUtilLaunchApp(title_id.c_str(), nullptr, &param);
-		ProbeLog("Primal: %s serial=%s config=%s user=%s launch %s -> %#x\n", image_path.c_str(), serial.c_str(),
-			known ? "yes" : "no", user.empty() ? "no" : "yes", title_id.c_str(), static_cast<unsigned>(result));
+		const char* function_name = "none";
+		const LaunchAppFunction launch_app = FindLaunchApp(function_name);
+		if (!launch_app)
+		{
+			message = "Esta PS4 no permite abrir otra aplicación desde PS4SX2 (no se encontró la función del sistema).";
+			return false;
+		}
+		const int32_t result = launch_app(title_id.c_str(), nullptr, &param);
+		ProbeLog("Primal: %s serial=%s config=%s user=%s %s(%s) -> %#x\n", image_path.c_str(), serial.c_str(),
+			known ? "yes" : "no", user.empty() ? "no" : "yes", function_name, title_id.c_str(), static_cast<unsigned>(result));
 		if (result < 0)
 		{
 			const unsigned code = static_cast<unsigned>(result);
