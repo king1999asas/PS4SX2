@@ -426,6 +426,12 @@ void AudioStream::DestroyBuffer()
 
 void AudioStream::EmptyBuffer()
 {
+	// Wait for an in-flight output read before moving the write position.
+	// Otherwise the reader can publish its old end position after the flush.
+	const bool resume = !IsPaused();
+	if (resume)
+		SetPaused(true);
+
 	if (IsExpansionEnabled())
 	{
 		m_expander->Flush();
@@ -436,11 +442,15 @@ void AudioStream::EmptyBuffer()
 	if (IsStretchEnabled())
 	{
 		m_soundtouch->clear();
-		if (IsStretchEnabled())
-			m_soundtouch->setTempo(m_nominal_rate);
+		m_soundtouch->setTempo(m_nominal_rate);
 	}
 
+	m_staging_buffer_pos = 0;
+	m_filling = false;
 	m_wpos.store(m_rpos.load(std::memory_order_acquire), std::memory_order_release);
+
+	if (resume)
+		SetPaused(false);
 }
 
 void AudioStream::SetNominalRate(float tempo)
