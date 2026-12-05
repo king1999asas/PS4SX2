@@ -2339,7 +2339,11 @@ void GSRendererHW::InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GS
 	{
 		--iter;
 
-		if (!(iter->draw == s_n && BITBLTBUF.SBP == iter->blit.DBP && iter->blit.DPSM == BITBLTBUF.SPSM && r.eq(iter->rect)))
+		// Transfers are appended in draw order. Only the newest draw can suppress this readback.
+		if (iter->draw != s_n)
+			break;
+
+		if (!(BITBLTBUF.SBP == iter->blit.DBP && iter->blit.DPSM == BITBLTBUF.SPSM && r.eq(iter->rect)))
 			continue;
 
 		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.SBP, BITBLTBUF.SBW, BITBLTBUF.SPSM), r);
@@ -9949,9 +9953,20 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 // If the EE uploaded a new CLUT since the last draw, use that.
 bool GSRendererHW::HasEEUpload(GSVector4i r)
 {
-	for (auto iter = m_draw_transfers.begin(); iter != m_draw_transfers.end(); ++iter)
+	if (s_n == 0 || m_draw_transfers.empty())
+		return false;
+
+	const u64 draw = s_n - 1;
+	if (m_draw_transfers.back().draw < draw || m_draw_transfers.front().draw > draw)
+		return false;
+
+	// Locate the previous draw without walking older uploads. Keep chronological order
+	// within the draw because a palette may be assembled from several transfers.
+	const auto first = std::lower_bound(m_draw_transfers.begin(), m_draw_transfers.end(), draw,
+		[](const GSUploadQueue& transfer, u64 n) { return transfer.draw < n; });
+	for (auto iter = first; iter != m_draw_transfers.end() && iter->draw == draw; ++iter)
 	{
-		if (iter->draw == (s_n - 1) && iter->blit.DBP == m_cached_ctx.TEX0.TBP0 && GSUtil::HasSharedBits(iter->blit.DPSM, m_cached_ctx.TEX0.PSM))
+		if (iter->blit.DBP == m_cached_ctx.TEX0.TBP0 && GSUtil::HasSharedBits(iter->blit.DPSM, m_cached_ctx.TEX0.PSM))
 		{
 			GSVector4i rect = r;
 
