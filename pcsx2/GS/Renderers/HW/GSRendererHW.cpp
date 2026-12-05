@@ -5766,20 +5766,27 @@ void GSRendererHW::HandleFlatShadedVertices()
 	while (m_max_vertex_count < idx_buff.tail)
 		GrowVertexBuffer();
 
-	for (int i = static_cast<int>(idx_buff.tail) - 1; i >= 0; i--)
-	{
-		vtx_buff.buff_copy[i] = vtx_buff.buff[idx_buff.buff[i]];
-		idx_buff.buff[i] = static_cast<u16>(i);
-	}
+	// Copy each primitive and propagate its last color before moving to the next.
+	const auto expand = [&]<u32 count>() {
+		for (u32 i = 0; i < idx_buff.tail; i += count)
+		{
+			const GSVertex last = vtx_buff.buff[idx_buff.buff[i + count - 1]];
+			for (u32 j = i; j < i + count - 1; ++j)
+			{
+				vtx_buff.buff_copy[j] = vtx_buff.buff[idx_buff.buff[j]];
+				vtx_buff.buff_copy[j].RGBAQ.U32[0] = last.RGBAQ.U32[0];
+				idx_buff.buff[j] = static_cast<u16>(j);
+			}
+			vtx_buff.buff_copy[i + count - 1] = last;
+			idx_buff.buff[i + count - 1] = static_cast<u16>(i + count - 1);
+		}
+	};
+	if (n == 2)
+		expand.operator()<2>();
+	else
+		expand.operator()<3>();
 	std::swap(vtx_buff.buff, vtx_buff.buff_copy);
 	vtx_buff.head = vtx_buff.next = vtx_buff.tail = idx_buff.tail;
-
-	// Make all vertices the same color to simplify handling in expand shaders.
-	for (u32 i = 0; i < idx_buff.tail; i += n)
-	{
-		for (u32 j = 0; j < n - 1; j++)
-			vtx_buff.buff[i + j].RGBAQ.U32[0] = vtx_buff.buff[i + n - 1].RGBAQ.U32[0];
-	}
 }
 
 void GSRendererHW::SetupIA(float target_scale, float sx, float sy, bool req_vert_backup, const bool no_rt)
