@@ -4307,8 +4307,8 @@ __forceinline bool AreTrianglesQuadNonAA(const GSVertex* RESTRICT vin, const u16
 				const int yn1 = static_cast<int>((v1[(j + 2) % 3] >> 16) & 0xFFFF);
 
 				// Deltas of the edges
-				const int dxs = xs1 - xs0;
-				const int dys = ys1 - ys0;
+				const s64 dxs = xs1 - xs0;
+				const s64 dys = ys1 - ys0;
 
 				const int dx0 = xn0 - xs0;
 				const int dy0 = yn0 - ys0;
@@ -4317,11 +4317,11 @@ __forceinline bool AreTrianglesQuadNonAA(const GSVertex* RESTRICT vin, const u16
 				const int dy1 = yn1 - ys0;
 
 				// Cross products
-				const int cross0 = dx0 * dys - dy0 * dxs;
-				const int cross1 = dx1 * dys - dy1 * dxs;
+				const s64 cross0 = dx0 * dys - dy0 * dxs;
+				const s64 cross1 = dx1 * dys - dy1 * dxs;
 
 				// Check if opposite sides of the shared edge
-				return (cross0 < 0) != (cross1 < 0);
+				return (cross0 < 0 && cross1 > 0) || (cross0 > 0 && cross1 < 0);
 			}
 		}
 	}
