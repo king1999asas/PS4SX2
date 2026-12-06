@@ -402,14 +402,22 @@ local function input()
 	elseif (pressed & B_CROSS) ~= 0 then
 		if M.sel == 1 then M.open = false
 		elseif M.sel == 5 then
-			-- "Salir del juego": the emulator cannot go back to PPsuperIA2's library by itself.
-			if os and os.exit then os.exit(0) end
+			-- Prueba de salida: se ejecuta fuera de pcall en frame() para ver qué hace el emulador.
+			M.exit_test = true
 		else change(M.sel, 1) end
 	elseif (pressed & B_CIRCLE) ~= 0 then M.open = false end
 	M.dirty = true
 end
 local function frame()
 	pcall(input)
+	if M.exit_test then
+		-- Sin pcall a propósito: el error sale del vsync del emulador. Deja un registro para comprobarlo.
+		if io and io.open then
+			local f = io.open("/data/PPsuperIA2/emulador/salida-prueba.txt", "w")
+			if f then f:write("Prueba de salida pedida desde el menú L3 + R3\n") f:close() end
+		end
+		error("PPsuperIA2: prueba de salida", 0)
+	end
 	if M.cheats then
 		for _, g in ipairs(groups) do pcall(run, g) end
 	end
