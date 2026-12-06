@@ -313,8 +313,16 @@ local sprites_ok = pcall(function()
 	tex = getTextureObject(1)
 	for i = 1, 5 do spr[i] = getSpriteObject(i) end
 end)
+-- The emulator aborts (File not found) when a texture is missing, and a relative name is taken
+-- from --path-postproc or the working folder: load only an absolute path that opens.
+local MENU_PNG = "/app0/resources/ui/menu_juego.png"
+local texture_ok = false
 Global_InitGpuResources = function()
-	if tex then pcall(function() tex.Load("./resources/ui/menu_juego.png") end) end
+	if not tex or not io or not io.open then return end
+	local ok, file = pcall(io.open, MENU_PNG, "rb")
+	if not ok or not file then return end
+	file:close()
+	texture_ok = pcall(function() tex.Load(MENU_PNG) end)
 end
 local PX, PY = 410, 160
 local function place(s, u, v, w, h, x, y)
@@ -333,7 +341,7 @@ local function value_index(row)
 	return M.cheats and 5 or 6
 end
 local function draw()
-	if not sprites_ok then return end
+	if not sprites_ok or not texture_ok then return end
 	if not M.open then
 		for i = 1, 5 do spr[i].Disable() end
 		return
