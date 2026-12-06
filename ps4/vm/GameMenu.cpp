@@ -6,7 +6,7 @@
 #include "CoverDownload.h"
 #include "GameHackingCheats.h"
 #include "ReleaseCheck.h"
-#include "PrimalLauncher.h"
+#include "MainEmuLauncher.h"
 #include "GameDatabase.h"
 #include "GameList.h"
 #include "Patch.h"
@@ -50,17 +50,17 @@ namespace PS4GameMenu
 {
 	namespace
 	{
-		constexpr const char* Directory = "/data/PS4SX2/roms";
-		constexpr const char* CoversDirectory = "/data/PS4SX2/covers";
-		constexpr const char* FavoritesFile = "/data/PS4SX2/favorites.txt";
-		constexpr const char* RecentFile = "/data/PS4SX2/recent.txt";
+		constexpr const char* Directory = "/data/PPsuperIA2/roms";
+		constexpr const char* CoversDirectory = "/data/PPsuperIA2/covers";
+		constexpr const char* FavoritesFile = "/data/PPsuperIA2/favorites.txt";
+		constexpr const char* RecentFile = "/data/PPsuperIA2/recent.txt";
 		// Extra games folder chosen in Settings (USB or internal), scanned with Directory.
-		constexpr const char* GamesFolderFile = "/data/PS4SX2/games-folder.txt";
+		constexpr const char* GamesFolderFile = "/data/PPsuperIA2/games-folder.txt";
 		// Folder browser cards: the Settings entry, "use this folder" and folders.
 		constexpr const char* GamesFolderPath = "ps4sx2://games-folder";
 		constexpr const char* UseFolderPath = "ps4sx2://use-folder";
 		constexpr const char* FolderPrefix = "ps4sx2://folder/"; // + absolute path; empty = drive list
-		constexpr const char* BiosDirectory = "/data/PS4SX2/bios";
+		constexpr const char* BiosDirectory = "/data/PPsuperIA2/bios";
 		// Library card that boots the PS2 BIOS with no disc (original system menu).
 		// Not a real file path; Select() returns an empty path for it.
 		constexpr const char* BiosEntryPath = "ps4sx2://bios";
@@ -580,11 +580,11 @@ namespace PS4GameMenu
 		};
 		bool Marker(const char* name)
 		{
-			return access((std::string("/data/PS4SX2/") + name).c_str(), F_OK) == 0;
+			return access((std::string("/data/PPsuperIA2/") + name).c_str(), F_OK) == 0;
 		}
 		void SetMarker(const char* name, bool on)
 		{
-			const std::string path = std::string("/data/PS4SX2/") + name;
+			const std::string path = std::string("/data/PPsuperIA2/") + name;
 			if (on)
 			{
 				if (FILE* file = std::fopen(path.c_str(), "wb"))
@@ -640,7 +640,7 @@ namespace PS4GameMenu
 				case 17:
 					return marked("vm-ee-hotspots") || marked("vm-profile-perf") ||
 					       marked("vm-profile-ee") || marked("vm-profile-gs") || marked("vm-profile-ipu") ? 1u : 0u;
-				case 18: return marked("vm-use-primal") ? 1u : 0u;
+				case 18: return marked("vm-use-ppsuperia2") ? 1u : 0u;
 				default: return 0u;
 			}
 		}
@@ -697,7 +697,7 @@ namespace PS4GameMenu
 					set("vm-filter-glows-reflections", value == 2);
 					break;
 				case 16: set("vm-no-thread-priority", value == 1); break;
-				case 18: set("vm-use-primal", value == 1); break;
+				case 18: set("vm-use-ppsuperia2", value == 1); break;
 				case 17:
 					set("vm-no-ee-hotspots", false);
 					set("vm-no-perf-profile", false);
@@ -715,8 +715,8 @@ namespace PS4GameMenu
 
 		// Per-game settings: the Settings markers (except the app-wide thread
 		// priority) saved per disc serial, loaded when that game starts.
-		constexpr const char* GameSettingsDirectory = "/data/PS4SX2/game-settings";
-		constexpr const char* CurrentGameFile = "/data/PS4SX2/game-settings/current.txt";
+		constexpr const char* GameSettingsDirectory = "/data/PPsuperIA2/game-settings";
+		constexpr const char* CurrentGameFile = "/data/PPsuperIA2/game-settings/current.txt";
 		constexpr const char* GameMarkers[] = {"vm-ee-cycle-normal", "vm-ee-cycle-underclock", "vm-ee-cycle-minimum",
 			"vm-ee-cycle-skip", "vm-ee-cycle-skip2", "vm-ee-cycle-skip3", "vm-fast-cdvd", "vm-skip-smc", "vm-smc-pages",
 			"vm-gpu-readback-unsync", "vm-gpu-readback-off", "vm-blend-minimum", "vm-no-fast-boot", "vm-no-audio",
@@ -741,7 +741,7 @@ namespace PS4GameMenu
 		}
 		// Older installs may have a game's active markers left over from launch.
 		// Seed new profiles once, before a game can replace those markers.
-		constexpr const char* DefaultProfilePath = "/data/PS4SX2/game-settings/default.markers";
+		constexpr const char* DefaultProfilePath = "/data/PPsuperIA2/game-settings/default.markers";
 		void InitializeDefaultProfile()
 		{
 			if (access(DefaultProfilePath, F_OK) == 0)
@@ -845,14 +845,14 @@ namespace PS4GameMenu
 		}
 
 		// ---- Cheats ("Trucos") -------------------------------------------------
-		// Cheat files live in /data/PS4SX2/cheats and patch files in
-		// /data/PS4SX2/patches, named SERIAL_CRC*.pnach like PCSX2 expects.
+		// Cheat files live in /data/PPsuperIA2/cheats and patch files in
+		// /data/PPsuperIA2/patches, named SERIAL_CRC*.pnach like PCSX2 expects.
 		// The enabled ones are stored per game in game-settings/SERIAL.cheats
 		// ("C|name" for cheats, "P|name" for patches) and applied by main.cpp.
 		constexpr const char* CheatPrefix = "ps4sx2://cheat/";
 		constexpr const char* CheatSearchPath = "ps4sx2://cheat-search";
-		constexpr const char* CheatsDirectory = "/data/PS4SX2/cheats";
-		constexpr const char* PatchesDirectory = "/data/PS4SX2/patches";
+		constexpr const char* CheatsDirectory = "/data/PPsuperIA2/cheats";
+		constexpr const char* PatchesDirectory = "/data/PPsuperIA2/patches";
 		// Public pnach collections, tried in order; the first hit is saved (one
 		// file per type, so two sources never apply conflicting codes).
 		constexpr const char* CheatSources[] = {
@@ -1311,7 +1311,7 @@ namespace PS4GameMenu
 			CheatGame m_game;
 		};
 
-		// True when /data/PS4SX2/bios contains at least one valid PS2 BIOS image.
+		// True when /data/PPsuperIA2/bios contains at least one valid PS2 BIOS image.
 		bool HasBiosImage()
 		{
 			DIR* dir = opendir(BiosDirectory);
@@ -1360,7 +1360,7 @@ namespace PS4GameMenu
 					Item folder_item{"Carpeta de juegos", GamesFolderPath, {}, false};
 					folder_item.detail = folder.empty() ? "Sin elegir" : folder;
 					folder_item.help = "Elige la carpeta (USB o disco interno) donde tienes tus ISO. "
-					                   "Sus juegos salen en la Biblioteca junto a /data/PS4SX2/roms.";
+					                   "Sus juegos salen en la Biblioteca junto a /data/PPsuperIA2/roms.";
 					items.push_back(std::move(folder_item));
 				}
 				for (size_t id = game.serial.empty() ? FirstGlobalSetting : 0;
@@ -1410,7 +1410,7 @@ namespace PS4GameMenu
 				                      view == LibraryView::Recent    ? "Aún no has jugado a nada" :
 				                      view == LibraryView::Favorites ? "No tienes juegos favoritos (Cuadrado añade uno)" :
 				                      view == LibraryView::Settings  ? "No hay ajustes disponibles" :
-				                                                       "No hay juegos. Elige tu carpeta en Ajustes > Carpeta de juegos o copia tus ISO a /data/PS4SX2/roms";
+				                                                       "No hay juegos. Elige tu carpeta en Ajustes > Carpeta de juegos o copia tus ISO a /data/PPsuperIA2/roms";
 				items.push_back({message, {}, {}, false});
 			}
 			return items;
@@ -1718,7 +1718,7 @@ namespace PS4GameMenu
 		MigrateSettings();
 		InitializeDefaultProfile();
 		InstallBundledPatches();
-		PS4Primal::ExportLogs();
+		PPEmu::ExportLogs();
 		// (AI-assisted) Query the public release endpoint asynchronously. The
 		// launcher remains usable while DNS/HTTPS is in progress.
 		PS4Release::Start();
@@ -2265,7 +2265,7 @@ namespace PS4GameMenu
 				{
 					if (!HasBiosImage())
 					{
-						status = "No se encontró BIOS de PS2. Copia un archivo BIOS a /data/PS4SX2/bios.";
+						status = "No se encontró BIOS de PS2. Copia un archivo BIOS a /data/PPsuperIA2/bios.";
 						path.clear();
 					}
 					else
@@ -2288,9 +2288,9 @@ namespace PS4GameMenu
 					                                         "No game is available in this view.";
 				else if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0)
 					status = "Archivo no disponible. Pulsa Triángulo para recargar la biblioteca.";
-				else if (Marker("vm-use-primal") && items[selected].platform != GamePlatform::PS1)
+				else if (Marker("vm-use-ppsuperia2") && items[selected].platform != GamePlatform::PS1)
 				{
-					// Settings > Emulador de PS2 = Primal: Sony's emulator boots the image
+					// Settings > Emulador de PS2 = PPsuperIA2: the main (Sony) emulator boots the image
 					// through the separately installed launcher package.
 					std::string extension = path.size() >= 4 ? path.substr(path.size() - 4) : std::string();
 					std::transform(extension.begin(), extension.end(), extension.begin(),
@@ -2303,7 +2303,7 @@ namespace PS4GameMenu
 						while (scePadReadState(pad, &data) == 0 && data.connected && (data.buttons & ORBIS_PAD_BUTTON_CROSS))
 							Threading::Sleep(16);
 						std::string message;
-						if (PS4Primal::Launch(path, items[selected].serial, items[selected].name, message))
+						if (PPEmu::Launch(path, items[selected].serial, items[selected].name, message))
 						{
 							recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
 							recent.insert(recent.begin(), path);
@@ -2312,7 +2312,7 @@ namespace PS4GameMenu
 							SavePathList(RecentFile, recent);
 						}
 						status = message;
-						if (PS4Primal::ExecRequested())
+						if (PPEmu::ExecRequested())
 						{
 							// Combined package: close the library; main() starts the emulator.
 							Present(selected, status, connected, false, false, false);
@@ -2801,7 +2801,7 @@ namespace PS4GameMenu
 				draw->AddRect(point(x - 3, y - 3), point(x + card_w + 3, y + card_h + 3), accent, 10 * scale, 3.0f * scale, 0);
 				draw->AddRect(point(x - 7, y - 7), point(x + card_w + 7, y + card_h + 7), IM_COL32(228, 28, 30, 105), 13 * scale, 2.0f * scale, 0);
 			}
-			// Cover slot: use the user's image from /data/PS4SX2/covers when it
+			// Cover slot: use the user's image from /data/PPsuperIA2/covers when it
 			// exists. The artwork fills the complete card and the selected title
 			// is shown once in the top bar.
 			fill(x + 2, y + 2, card_w - 4, card_h - 4, art_b[index % 5], 7);

@@ -241,9 +241,9 @@ namespace PS4VKWorker
 		{
 			// Core 5: same Jaguar module (shared L2) as the GS thread on core 4, next to the light audio thread,
 			// which keeps priority over this one.
-			if (access("/data/PS4SX2/vm-no-thread-affinity", F_OK) != 0)
+			if (access("/data/PPsuperIA2/vm-no-thread-affinity", F_OK) != 0)
 				scePthreadSetaffinity(scePthreadSelf(), 1ull << 5);
-			if (access("/data/PS4SX2/vm-no-thread-priority", F_OK) != 0)
+			if (access("/data/PPsuperIA2/vm-no-thread-priority", F_OK) != 0)
 				scePthreadSetprio(scePthreadSelf(), 320);
 			uint64_t r = s_read.load(std::memory_order_relaxed);
 			for (;;)

@@ -18,9 +18,9 @@
 
 namespace PS4SessionLogs
 {
-	constexpr const char* MarkerPath = "/data/PS4SX2/logs/session-platform.txt";
-	constexpr const char* LogsPath = "/data/PS4SX2/logs";
-	constexpr const char* SessionsPath = "/data/PS4SX2/logs/sessions";
+	constexpr const char* MarkerPath = "/data/PPsuperIA2/logs/session-platform.txt";
+	constexpr const char* LogsPath = "/data/PPsuperIA2/logs";
+	constexpr const char* SessionsPath = "/data/PPsuperIA2/logs/sessions";
 	constexpr size_t KeptSessions = 10;            // Diagnóstico completo: No (the default)
 	constexpr size_t KeptSessionsDiagnostics = 20; // Diagnóstico completo: Sí
 
@@ -29,8 +29,8 @@ namespace PS4SessionLogs
 	// copied to a USB drive. Read on each call, so a change in Ajustes applies to the next session.
 	inline bool FullDiagnostics()
 	{
-		for (const char* marker : {"/data/PS4SX2/vm-ee-hotspots", "/data/PS4SX2/vm-profile-perf", "/data/PS4SX2/vm-profile-ee",
-				 "/data/PS4SX2/vm-profile-gs", "/data/PS4SX2/vm-profile-ipu", "/data/PS4SX2/vm-verbose-log"})
+		for (const char* marker : {"/data/PPsuperIA2/vm-ee-hotspots", "/data/PPsuperIA2/vm-profile-perf", "/data/PPsuperIA2/vm-profile-ee",
+				 "/data/PPsuperIA2/vm-profile-gs", "/data/PPsuperIA2/vm-profile-ipu", "/data/PPsuperIA2/vm-verbose-log"})
 		{
 			if (access(marker, F_OK) == 0)
 				return true;

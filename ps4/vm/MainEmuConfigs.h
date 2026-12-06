@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0+
-// (AI-assisted) Generated: per-game settings for Sony's PS2 emulator (Primal), from
+// (AI-assisted) Generated: per-game settings for PPsuperIA2's main emulator (Sony's PS2 emulator), from
 // https://github.com/Exodius/PS2-Configs (public domain, TEXT folder) filtered to the options the
-// Primal emulator accepts, plus Bee Movie (psx-place PS2 emulator configuration thread).
+// emulator accepts, plus Bee Movie (psx-place PS2 emulator configuration thread).
 #pragma once
 
-namespace PS4Primal
+namespace PPEmu
 {
 	struct GameConfig
 	{
@@ -198,4 +198,4 @@ namespace PS4Primal
 		{"SLUS-21746", "--ee-kernel-hle=1\n--ee-injection-kernel=1\n--ee-injection-title=1\n--ee-cycle-scalar=1.9\n--vu0-no-clamping=0\n--vu0-clamp-operands=1\n--vu0-clamp-results=1\n--vu1-no-clamping=0\n--vu1-clamp-operands=1\n--vu1-clamp-results=1\n--cop2-no-clamping=0\n--cop2-clamp-operands=1\n--cop2-clamp-results=1\n"},
 		{"SLUS-21779", "--vu1=jit-sync\n--vif1-instant-xfer=0\n"},
 	};
-} // namespace PS4Primal
+} // namespace PPEmu

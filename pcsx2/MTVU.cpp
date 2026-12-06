@@ -434,8 +434,8 @@ void VU_Thread::ExecuteRingBuffer()
 					// way for EE writes to micro memory; its MPG path doesn't compare because a clear is cheap
 					// on a PC). Here a clear wipes the 2,048 quick entries, the entry cache and every JR/JALR
 					// jump cache hit, and the next start of each program searches its list again.
-					// /data/PS4SX2/vm-vu1-always-clear restores the clear. Needs proper testing.
-					static const bool s_always_clear = access("/data/PS4SX2/vm-vu1-always-clear", F_OK) == 0;
+					// /data/PPsuperIA2/vm-vu1-always-clear restores the clear. Needs proper testing.
+					static const bool s_always_clear = access("/data/PPsuperIA2/vm-vu1-always-clear", F_OK) == 0;
 					PS4VU1Dispatch::Add(PS4VU1Dispatch::MicroWrites);
 					if (!s_always_clear && vu_micro_addr + size <= 0x4000 &&
 						std::memcmp(&VU1.Micro[vu_micro_addr], &buffer[m_read_pos], size) == 0)

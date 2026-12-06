@@ -26,17 +26,17 @@ namespace PS4ThreadAffinity
 		if (value >= 0)
 			return value != 0;
 
-		value = access("/data/PS4SX2/vm-no-thread-affinity", F_OK) == 0 ? 0 : 1;
+		value = access("/data/PPsuperIA2/vm-no-thread-affinity", F_OK) == 0 ? 0 : 1;
 		enabled.store(value, std::memory_order_release);
 		return value != 0;
 	}
 
 	// (fork) Emulation threads run at the highest game priority (256; the PS4
 	// default is 700), so other threads of the process do not preempt them on
-	// their pinned cores. Disable with /data/PS4SX2/vm-no-thread-priority.
+	// their pinned cores. Disable with /data/PPsuperIA2/vm-no-thread-priority.
 	static void BoostCurrentThread(const char* role)
 	{
-		if (access("/data/PS4SX2/vm-no-thread-priority", F_OK) == 0)
+		if (access("/data/PPsuperIA2/vm-no-thread-priority", F_OK) == 0)
 		{
 			std::printf("PS4 thread priority: %s unchanged (disabled by marker)\n", role);
 			std::fflush(stdout);

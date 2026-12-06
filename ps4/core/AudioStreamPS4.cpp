@@ -262,11 +262,11 @@ namespace
 			PS4ThreadAffinity::PinCurrentThread("Audio", 5);
 			u64 buffers = 0, pcm_buffers = 0, input_short = 0, paused_buffers = 0;
 			u64 invalid_samples = 0, clipped_samples = 0, hard_clipped = 0;
-			// /data/PS4SX2/vm-audio-no-limiter: the old hard clamp only.
-			const bool use_limiter = access("/data/PS4SX2/vm-audio-no-limiter", F_OK) != 0;
+			// /data/PPsuperIA2/vm-audio-no-limiter: the old hard clamp only.
+			const bool use_limiter = access("/data/PPsuperIA2/vm-audio-no-limiter", F_OK) != 0;
 			PS4AudioLimiter::State limiter;
-			// /data/PS4SX2/vm-audio-no-declick: dropouts start and stop with a step again.
-			const bool use_declick = access("/data/PS4SX2/vm-audio-no-declick", F_OK) != 0;
+			// /data/PPsuperIA2/vm-audio-no-declick: dropouts start and stop with a step again.
+			const bool use_declick = access("/data/PPsuperIA2/vm-audio-no-declick", F_OK) != 0;
 			PS4AudioDeclick::State declick;
 			static_assert(GRAIN <= PS4AudioDeclick::MaxFrames);
 			u64 refill_pending = 0;

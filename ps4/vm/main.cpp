@@ -41,7 +41,7 @@
 #include "ps4/core/GSProfilePS4.h"
 #include "HostPollGate.h"
 #include "GameMenu.h"
-#include "PrimalLauncher.h"
+#include "MainEmuLauncher.h"
 #include "InGameMenuState.h"
 #include "SIO/Sio.h"
 #include "SessionLogs.h"
@@ -116,17 +116,17 @@ static int MigrateLegacyLogs()
 		"PCSX2-vm-boot.log", "PCSX2-vm-stdout.log", "PCSX2-vm-stderr.log",
 		"emulog.txt", "xmb-trace.log", "crash.log", "session-metrics.csv"};
 	int migrated = 0;
-	mkdir("/data/PS4SX2/logs", 0777);
+	mkdir("/data/PPsuperIA2/logs", 0777);
 	for (const char* name : names)
 	{
 		char old_path[128];
 		char new_path[128];
-		snprintf(old_path, sizeof(old_path), "/data/PS4SX2/%s", name);
-		snprintf(new_path, sizeof(new_path), "/data/PS4SX2/logs/%s", name);
+		snprintf(old_path, sizeof(old_path), "/data/PPsuperIA2/%s", name);
+		snprintf(new_path, sizeof(new_path), "/data/PPsuperIA2/logs/%s", name);
 		if (access(old_path, F_OK) != 0)
 			continue;
 		if (access(new_path, F_OK) == 0)
-			snprintf(new_path, sizeof(new_path), "/data/PS4SX2/logs/legacy-%s", name);
+			snprintf(new_path, sizeof(new_path), "/data/PPsuperIA2/logs/legacy-%s", name);
 		if (rename(old_path, new_path) == 0)
 		{
 			migrated++;
@@ -209,8 +209,8 @@ extern u64 g_orbis_tid_hits, g_orbis_eret_skips;
 
 namespace SessionSummary
 {
-	constexpr const char* HistoryPath = "/data/PS4SX2/session-history.txt";
-	constexpr const char* CurrentPath = "/data/PS4SX2/session-current.txt";
+	constexpr const char* HistoryPath = "/data/PPsuperIA2/session-history.txt";
+	constexpr const char* CurrentPath = "/data/PPsuperIA2/session-current.txt";
 	constexpr const char* Separator = "------------------------------------------------------------\n";
 
 	struct Sample
@@ -229,7 +229,7 @@ namespace SessionSummary
 	static float s_vu1_dump_at = 0.0f;
 	static size_t s_metrics_flushed = 0;
 	static bool s_metrics_header_written = false;
-	static constexpr const char* MetricsPath = "/data/PS4SX2/logs/session-metrics.csv";
+	static constexpr const char* MetricsPath = "/data/PPsuperIA2/logs/session-metrics.csv";
 
 	static float Elapsed() // caller holds s_mutex
 	{
@@ -417,7 +417,7 @@ namespace SessionSummary
 		if (!leftover.empty())
 			AppendHistory(leftover);
 		unlink(CurrentPath);
-		unlink("/data/PS4SX2/session-current.txt.tmp");
+		unlink("/data/PPsuperIA2/session-current.txt.tmp");
 		return leftover;
 	}
 
@@ -523,7 +523,7 @@ namespace SessionSummary
 		bool min_blend, bool fast_math, const std::vector<std::string>& patches, const std::vector<std::string>& cheats)
 	{
 		const auto marker = [](const char* name) {
-			return access((std::string("/data/PS4SX2/") + name).c_str(), F_OK) == 0;
+			return access((std::string("/data/PPsuperIA2/") + name).c_str(), F_OK) == 0;
 		};
 		const unsigned fast_jit = marker("vm-skip-smc") ? 2u : marker("vm-smc-pages") ? 1u : 0u; // no / seguro / máximo
 		const unsigned readback = download_mode == static_cast<int>(GSHardwareDownloadMode::Disabled) ? 2u :
@@ -658,8 +658,8 @@ void PS4SessionStatsAdd(double ps2_hz, double speed, double fps, double frame_ms
 
 namespace UsbLog
 {
-	constexpr const char* InternalSessionsPath = "/data/PS4SX2/logs/sessions";
-	constexpr const char* LiveLogsPath = "/data/PS4SX2/logs";
+	constexpr const char* InternalSessionsPath = "/data/PPsuperIA2/logs/sessions";
+	constexpr const char* LiveLogsPath = "/data/PPsuperIA2/logs";
 	static std::mutex s_copy_mutex; // held while the USB file is written
 	static std::mutex s_request_mutex;
 	static std::condition_variable s_request_cv;
@@ -2039,16 +2039,16 @@ static void PrepareEmulatorFolders(SettingsInterface& settings)
 	// (AI-assisted) Initialize the same paths before the launcher and the VM.
 	// Settings must be absolute before LoadConfig derives its debugger paths.
 	EmuFolders::AppRoot = "/app0";
-	EmuFolders::DataRoot = "/data/PS4SX2";
+	EmuFolders::DataRoot = "/data/PPsuperIA2";
 	EmuFolders::Resources = "/app0/resources";
-	EmuFolders::Settings = "/data/PS4SX2/inis";
+	EmuFolders::Settings = "/data/PPsuperIA2/inis";
 	EmuFolders::LoadConfig(settings);
-	EmuFolders::Bios = "/data/PS4SX2/bios";
-	EmuFolders::Logs = "/data/PS4SX2/logs";
-	EmuFolders::Cache = "/data/PS4SX2/cache/vm-boot";
+	EmuFolders::Bios = "/data/PPsuperIA2/bios";
+	EmuFolders::Logs = "/data/PPsuperIA2/logs";
+	EmuFolders::Cache = "/data/PPsuperIA2/cache/vm-boot";
 	const char* paths[] = {
 		EmuFolders::DataRoot.c_str(), EmuFolders::Settings.c_str(),
-		EmuFolders::Bios.c_str(), "/data/PS4SX2/roms",
+		EmuFolders::Bios.c_str(), "/data/PPsuperIA2/roms",
 		EmuFolders::MemoryCards.c_str(), EmuFolders::Savestates.c_str(),
 		EmuFolders::Snapshots.c_str(), EmuFolders::Logs.c_str(),
 		EmuFolders::Cheats.c_str(), EmuFolders::Patches.c_str(),
@@ -2397,43 +2397,43 @@ namespace DiscReadLog
 static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 {
 	int ee_cycle_rate = -1;
-	if (access("/data/PS4SX2/vm-ee-cycle-normal", F_OK) == 0)
+	if (access("/data/PPsuperIA2/vm-ee-cycle-normal", F_OK) == 0)
 		ee_cycle_rate = 0;
-	else if (access("/data/PS4SX2/vm-ee-cycle-minimum", F_OK) == 0)
+	else if (access("/data/PPsuperIA2/vm-ee-cycle-minimum", F_OK) == 0)
 		ee_cycle_rate = -3;
-	else if (access("/data/PS4SX2/vm-ee-cycle-underclock", F_OK) == 0)
+	else if (access("/data/PPsuperIA2/vm-ee-cycle-underclock", F_OK) == 0)
 		ee_cycle_rate = -2;
 	settings->SetIntValue("EmuCore/Speedhacks", "EECycleRate", ee_cycle_rate);
-	const int ee_cycle_skip = access("/data/PS4SX2/vm-ee-cycle-skip3", F_OK) == 0 ? 3 :
-	                          access("/data/PS4SX2/vm-ee-cycle-skip2", F_OK) == 0 ? 2 :
-	                          access("/data/PS4SX2/vm-ee-cycle-skip", F_OK) == 0 ? 1 : 0;
+	const int ee_cycle_skip = access("/data/PPsuperIA2/vm-ee-cycle-skip3", F_OK) == 0 ? 3 :
+	                          access("/data/PPsuperIA2/vm-ee-cycle-skip2", F_OK) == 0 ? 2 :
+	                          access("/data/PPsuperIA2/vm-ee-cycle-skip", F_OK) == 0 ? 1 : 0;
 	settings->SetIntValue("EmuCore/Speedhacks", "EECycleSkip", ee_cycle_skip);
-	const bool fast_cdvd = access("/data/PS4SX2/vm-fast-cdvd", F_OK) == 0 &&
-	                       access("/data/PS4SX2/vm-no-fast-cdvd", F_OK) != 0;
+	const bool fast_cdvd = access("/data/PPsuperIA2/vm-fast-cdvd", F_OK) == 0 &&
+	                       access("/data/PPsuperIA2/vm-no-fast-cdvd", F_OK) != 0;
 	settings->SetBoolValue("EmuCore/Speedhacks", "fastCDVD", fast_cdvd);
-	fast_boot = access("/data/PS4SX2/vm-no-fast-boot", F_OK) != 0;
+	fast_boot = access("/data/PPsuperIA2/vm-no-fast-boot", F_OK) != 0;
 	settings->SetBoolValue("EmuCore", "EnableFastBoot", fast_boot);
 	settings->SetBoolValue("EmuCore", "EnableFastBootFastForward", fast_boot);
-	const bool audio_enabled = access("/data/PS4SX2/vm-no-audio", F_OK) != 0;
+	const bool audio_enabled = access("/data/PPsuperIA2/vm-no-audio", F_OK) != 0;
 	settings->SetStringValue("SPU2/Output", "Backend", audio_enabled ? "Cubeb" : "Null");
 	// GPU readbacks stall the EE thread while the GPU finishes; unsynchronized or
 	// disabled readbacks trade some effects for fewer hitches.
-	const int download_mode = access("/data/PS4SX2/vm-gpu-readback-off", F_OK) == 0 ?
+	const int download_mode = access("/data/PPsuperIA2/vm-gpu-readback-off", F_OK) == 0 ?
 	                              static_cast<int>(GSHardwareDownloadMode::Disabled) :
-	                          access("/data/PS4SX2/vm-gpu-readback-unsync", F_OK) == 0 ?
+	                          access("/data/PPsuperIA2/vm-gpu-readback-unsync", F_OK) == 0 ?
 	                              static_cast<int>(GSHardwareDownloadMode::Unsynchronized) : -1;
 	if (download_mode >= 0)
 		settings->SetIntValue("EmuCore/GS", "HWDownloadMode", download_mode);
 	else
 		settings->DeleteValue("EmuCore/GS", "HWDownloadMode");
-	const bool minimum_blending = access("/data/PS4SX2/vm-blend-minimum", F_OK) == 0;
+	const bool minimum_blending = access("/data/PPsuperIA2/vm-blend-minimum", F_OK) == 0;
 	if (minimum_blending)
 		settings->SetIntValue("EmuCore/GS", "accurate_blending_unit", static_cast<int>(AccBlendLevel::Minimum));
 	else
 		settings->DeleteValue("EmuCore/GS", "accurate_blending_unit");
 	// Fast math: no overflow/underflow clamping in the EE FPU and VU recompilers,
 	// like PCSX2's "None" clamping mode. Fewer instructions per FPU/VU op.
-	const bool fast_math = access("/data/PS4SX2/vm-fast-math", F_OK) == 0;
+	const bool fast_math = access("/data/PPsuperIA2/vm-fast-math", F_OK) == 0;
 	for (const char* key : {"vu0Overflow", "vu0ExtraOverflow", "vu0SignOverflow", "vu0Underflow", "vu1Overflow",
 			 "vu1ExtraOverflow", "vu1SignOverflow", "vu1Underflow", "fpuOverflow", "fpuExtraOverflow", "fpuFullMode"})
 	{
@@ -2459,12 +2459,12 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 			return true;
 		};
 		std::string serial;
-		if (FILE* file = std::fopen("/data/PS4SX2/game-settings/current.txt", "rb"))
+		if (FILE* file = std::fopen("/data/PPsuperIA2/game-settings/current.txt", "rb"))
 		{
 			read_line(file, serial);
 			std::fclose(file);
 		}
-		FILE* file = serial.empty() ? nullptr : std::fopen(("/data/PS4SX2/game-settings/" + serial + ".cheats").c_str(), "rb");
+		FILE* file = serial.empty() ? nullptr : std::fopen(("/data/PPsuperIA2/game-settings/" + serial + ".cheats").c_str(), "rb");
 		for (std::string line; file && read_line(file, line);)
 		{
 			if (line.size() > 2 && line[1] == '|')
@@ -2495,29 +2495,29 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 	else
 		settings->SetStringList("Patches", "Enable", enabled_patches);
 #if defined(PCSX2_PS4_VM_BOOT_JIT)
-	g_ps4_skip_smc_checks = access("/data/PS4SX2/vm-skip-smc", F_OK) == 0;
+	g_ps4_skip_smc_checks = access("/data/PPsuperIA2/vm-skip-smc", F_OK) == 0;
 	// (AI-assisted) The per-game options are on disk only now that the library has loaded the chosen game's
 	// settings: read at start-up only (PKG-84 to 86), "JIT rápido: Seguro" and "Atajos del kernel" came from the
 	// game played before.
-	g_ps4_smc_page_protect = !g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-smc-pages", F_OK) == 0;
+	g_ps4_smc_page_protect = !g_ps4_skip_smc_checks && access("/data/PPsuperIA2/vm-smc-pages", F_OK) == 0;
 	{
-		const bool shortcuts = access("/data/PS4SX2/vm-no-kernel-hle", F_OK) != 0;
+		const bool shortcuts = access("/data/PPsuperIA2/vm-no-kernel-hle", F_OK) != 0;
 		g_ps4_yield_ff = shortcuts;
 		g_orbis_hle_tid.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
 		g_orbis_eret_fast.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
 		ProbeLog("Per-game EE options: JIT rápido %s, atajos del kernel %s\n",
 			g_ps4_skip_smc_checks ? "máximo" : g_ps4_smc_page_protect ? "seguro" : "no", shortcuts ? "sí" : "no");
 	}
-	g_ps4_bytecopy_fusion = g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-no-bytecopy-fusion", F_OK) != 0;
+	g_ps4_bytecopy_fusion = g_ps4_skip_smc_checks && access("/data/PPsuperIA2/vm-no-bytecopy-fusion", F_OK) != 0;
 	// Off by default since memory card saves started failing after it was added (PKG-35);
-	// /data/PS4SX2/vm-bytefill-fusion switches it back on.
-	g_ps4_bytefill_fusion = access("/data/PS4SX2/vm-bytefill-fusion", F_OK) == 0;
+	// /data/PPsuperIA2/vm-bytefill-fusion switches it back on.
+	g_ps4_bytefill_fusion = access("/data/PPsuperIA2/vm-bytefill-fusion", F_OK) == 0;
 #endif
 	{
 		// (AI-assisted) "Saltar fotogramas" (ps4/core/GSFrameSkipPS4.cpp), per game.
-		const int frameskip = access("/data/PS4SX2/vm-gs-frameskip-max", F_OK) == 0 ? PS4GSFrameSkip::AutoMax :
-		                      access("/data/PS4SX2/vm-gs-frameskip-half", F_OK) == 0 ? PS4GSFrameSkip::Half :
-		                      access("/data/PS4SX2/vm-gs-frameskip-auto", F_OK) == 0 ? PS4GSFrameSkip::Auto :
+		const int frameskip = access("/data/PPsuperIA2/vm-gs-frameskip-max", F_OK) == 0 ? PS4GSFrameSkip::AutoMax :
+		                      access("/data/PPsuperIA2/vm-gs-frameskip-half", F_OK) == 0 ? PS4GSFrameSkip::Half :
+		                      access("/data/PPsuperIA2/vm-gs-frameskip-auto", F_OK) == 0 ? PS4GSFrameSkip::Auto :
 		                                                                              PS4GSFrameSkip::Off;
 		PS4GSFrameSkip::Reset();
 		PS4GSFrameSkip::mode.store(frameskip, std::memory_order_relaxed);
@@ -2528,24 +2528,24 @@ static void ApplyLauncherSettings(SettingsInterface* settings, bool& fast_boot)
 		// buffers and drawn together instead of one by one (upstream's draw buffering; the game database
 		// still turns it on for the games it lists).
 		using PS4GSProfile::EffectFilter;
-		const EffectFilter filter = access("/data/PS4SX2/vm-filter-glows-reflections", F_OK) == 0 ? EffectFilter::GlowsAndReflections :
-			access("/data/PS4SX2/vm-reduce-particles", F_OK) == 0 ? EffectFilter::Particles : EffectFilter::Off;
+		const EffectFilter filter = access("/data/PPsuperIA2/vm-filter-glows-reflections", F_OK) == 0 ? EffectFilter::GlowsAndReflections :
+			access("/data/PPsuperIA2/vm-reduce-particles", F_OK) == 0 ? EffectFilter::Particles : EffectFilter::Off;
 		PS4GSProfile::effect_filter.store(filter, std::memory_order_relaxed);
 		ProbeLog("GS effect filter: %s\n", filter == EffectFilter::Off ? "off" :
 			filter == EffectFilter::Particles ? "particles" : "particles, glows and reflections");
-		g_ps4_draw_buffering = access("/data/PS4SX2/vm-gs-draw-buffering", F_OK) == 0;
+		g_ps4_draw_buffering = access("/data/PPsuperIA2/vm-gs-draw-buffering", F_OK) == 0;
 		// (AI-assisted) "Mezcla dinámica" (GSDeviceVK::BindDrawPipeline), per game; the device is made before the
 		// game's settings load, so the choice is read per draw. Off by default: in Bee Movie (PKG-101) the
 		// pipeline still changed on 96% of draws with it on.
 		{
-			const bool dyn_blend = access("/data/PS4SX2/vm-dyn-blend", F_OK) == 0;
+			const bool dyn_blend = access("/data/PPsuperIA2/vm-dyn-blend", F_OK) == 0;
 			g_ps4_dyn_blend.store(dyn_blend, std::memory_order_relaxed);
 			ProbeLog("GS dynamic blend: %s (Mezcla dinámica)\n", dyn_blend ? "on" : "off");
 		}
 		// (AI-assisted) "Dibujo en paralelo" (ps4/core/VKWorkerPS4.cpp), per game: takes effect at the next
 		// command buffer submitted.
 		{
-			const bool vk_worker = access("/data/PS4SX2/vm-vk-worker", F_OK) == 0;
+			const bool vk_worker = access("/data/PPsuperIA2/vm-vk-worker", F_OK) == 0;
 			PS4VKWorker::requested.store(vk_worker, std::memory_order_relaxed);
 			ProbeLog("GS Vulkan worker: %s (Dibujo en paralelo)\n", vk_worker ? "requested" : "off");
 		}
@@ -2572,15 +2572,15 @@ static void* RunVM(void*)
 	PS4ThreadAffinity::PinCurrentThread("EE", 2);
 	VMHostSetCPUThread();
 	PS4ThreadCPUMetrics::Sample(PS4ThreadCPUMetrics::Role::EE);
-	const bool ipu_profile_requested = access("/data/PS4SX2/vm-profile-ipu", F_OK) == 0 ||
-	                                   access("/data/PS4SX2/vm-profile-perf", F_OK) == 0 ||
-	                                   access("/data/PS4SX2/vm-profile-ee", F_OK) == 0 ||
-	                                   access("/data/PS4SX2/vm-profile-gs", F_OK) == 0 ||
-	                                   access("/data/PS4SX2/vm-ee-hotspots", F_OK) == 0 || s_verbose_diag;
+	const bool ipu_profile_requested = access("/data/PPsuperIA2/vm-profile-ipu", F_OK) == 0 ||
+	                                   access("/data/PPsuperIA2/vm-profile-perf", F_OK) == 0 ||
+	                                   access("/data/PPsuperIA2/vm-profile-ee", F_OK) == 0 ||
+	                                   access("/data/PPsuperIA2/vm-profile-gs", F_OK) == 0 ||
+	                                   access("/data/PPsuperIA2/vm-ee-hotspots", F_OK) == 0 || s_verbose_diag;
 	PS4IPUProfile::s_sampling.enabled = ipu_profile_requested &&
-	                                    access("/data/PS4SX2/vm-no-ipu-profile", F_OK) != 0;
+	                                    access("/data/PPsuperIA2/vm-no-ipu-profile", F_OK) != 0;
 	PS4IPUProfile::s_access_sampling.enabled = PS4IPUProfile::s_sampling.enabled;
-	ProbeLog("IPU profiling: %s (duration ratio 1/%u; accesses 1/1024; disable with /data/PS4SX2/vm-no-ipu-profile)\n",
+	ProbeLog("IPU profiling: %s (duration ratio 1/%u; accesses 1/1024; disable with /data/PPsuperIA2/vm-no-ipu-profile)\n",
 		PS4IPUProfile::s_sampling.enabled ? "enabled by complete-diagnostics marker" : "disabled for performance",
 		PS4IPUProfile::SAMPLE_WEIGHT);
 	static MemorySettingsInterface settings_storage;
@@ -2593,27 +2593,27 @@ static void* RunVM(void*)
 	// Default to mild underclock (-1 = 75% cycles) for headroom; exact cycle accuracy costs ~25%
 	// EE time on this CPU. Original 100% stays via marker for sensitive titles. Needs proper testing.
 	int ee_cycle_rate = -1;
-	if (access("/data/PS4SX2/vm-ee-cycle-normal", F_OK) == 0)
+	if (access("/data/PPsuperIA2/vm-ee-cycle-normal", F_OK) == 0)
 		ee_cycle_rate = 0;
-	else if (access("/data/PS4SX2/vm-ee-cycle-underclock", F_OK) == 0)
+	else if (access("/data/PPsuperIA2/vm-ee-cycle-underclock", F_OK) == 0)
 		ee_cycle_rate = -2;
-	else if (access("/data/PS4SX2/vm-ee-cycle-mild", F_OK) == 0)
+	else if (access("/data/PPsuperIA2/vm-ee-cycle-mild", F_OK) == 0)
 		ee_cycle_rate = -1;
 	settings->SetIntValue("EmuCore/Speedhacks", "EECycleRate", ee_cycle_rate);
 	// (AI-assisted) Fase 3-A reverted: EECycleSkip=1 gave -1.2pp on GoW FMV (32.8ms vs 31.4ms) and no gain on GTA.
-	// Reverted to 0 (opt-in via /data/PS4SX2/vm-ee-cycle-skip only). Needs proper testing.
+	// Reverted to 0 (opt-in via /data/PPsuperIA2/vm-ee-cycle-skip only). Needs proper testing.
 	int ee_cycle_skip = 0;
-	if (access("/data/PS4SX2/vm-ee-cycle-skip2", F_OK) == 0)
+	if (access("/data/PPsuperIA2/vm-ee-cycle-skip2", F_OK) == 0)
 		ee_cycle_skip = 2;
-	else if (access("/data/PS4SX2/vm-ee-cycle-skip", F_OK) == 0)
+	else if (access("/data/PPsuperIA2/vm-ee-cycle-skip", F_OK) == 0)
 		ee_cycle_skip = 1;
 	settings->SetIntValue("EmuCore/Speedhacks", "EECycleSkip", ee_cycle_skip);
 	ProbeLog("EE cycle profile requested: rate=%d skip=%d (underclock marker=%s, mild marker=%s, normal marker=%s, skip marker=%s)\n",
 		ee_cycle_rate, ee_cycle_skip,
-		access("/data/PS4SX2/vm-ee-cycle-underclock", F_OK) == 0 ? "present" : "absent",
-		access("/data/PS4SX2/vm-ee-cycle-mild", F_OK) == 0 ? "present" : "absent",
-		access("/data/PS4SX2/vm-ee-cycle-normal", F_OK) == 0 ? "present" : "absent",
-		access("/data/PS4SX2/vm-ee-cycle-skip", F_OK) == 0 ? "present" : "absent");
+		access("/data/PPsuperIA2/vm-ee-cycle-underclock", F_OK) == 0 ? "present" : "absent",
+		access("/data/PPsuperIA2/vm-ee-cycle-mild", F_OK) == 0 ? "present" : "absent",
+		access("/data/PPsuperIA2/vm-ee-cycle-normal", F_OK) == 0 ? "present" : "absent",
+		access("/data/PPsuperIA2/vm-ee-cycle-skip", F_OK) == 0 ? "present" : "absent");
 
 	// (AI-assisted) Recommended speedhacks: vuFlagHack eliminates VU1 status flag overhead,
 	// IntcStat and WaitLoop bypass guest idle loops. Keep normal disc timing by default.
@@ -2621,14 +2621,14 @@ static void* RunVM(void*)
 	settings->SetBoolValue("EmuCore/Speedhacks", "vuFlagHack", true);
 	settings->SetBoolValue("EmuCore/Speedhacks", "IntcStat", true);
 	settings->SetBoolValue("EmuCore/Speedhacks", "WaitLoop", true);
-	const bool fast_cdvd = access("/data/PS4SX2/vm-fast-cdvd", F_OK) == 0 &&
-	                       access("/data/PS4SX2/vm-no-fast-cdvd", F_OK) != 0;
+	const bool fast_cdvd = access("/data/PPsuperIA2/vm-fast-cdvd", F_OK) == 0 &&
+	                       access("/data/PPsuperIA2/vm-no-fast-cdvd", F_OK) != 0;
 	settings->SetBoolValue("EmuCore/Speedhacks", "fastCDVD", fast_cdvd);
 	ProbeLog("CDVD timing: %s\n", fast_cdvd ? "accelerated by opt-in marker" : "normal (compatibility default)");
 	// (AI-assisted) Let the backend choose the compiled renderer; on this PS4 build that is Vulkan.
 	settings->SetIntValue("EmuCore/GS", "Renderer", static_cast<int>(GSRendererType::VK));
 	settings->SetFloatValue("EmuCore/GS", "upscale_multiplier", 1.0f);
-	const bool disable_shader_cache = access("/data/PS4SX2/vm-no-shader-cache", F_OK) == 0;
+	const bool disable_shader_cache = access("/data/PPsuperIA2/vm-no-shader-cache", F_OK) == 0;
 	settings->SetBoolValue("EmuCore/GS", "DisableShaderCache", disable_shader_cache);
 	settings->SetBoolValue("EmuCore/GS", "HWSpinGPUForReadbacks", false);
 	settings->SetBoolValue("EmuCore/GS", "HWSpinCPUForReadbacks", false);
@@ -2648,7 +2648,7 @@ static void* RunVM(void*)
 	settings->SetIntValue("EmuCore/GS", "VsyncQueueSize", 2);
 	// (AI-assisted) Skip the PS2 BIOS animation and fast-forward only the
 	// emulator's boot phase. The game's own logos and loading still run normally.
-	bool fast_boot = access("/data/PS4SX2/vm-no-fast-boot", F_OK) != 0;
+	bool fast_boot = access("/data/PPsuperIA2/vm-no-fast-boot", F_OK) != 0;
 	settings->SetBoolValue("EmuCore", "EnableFastBoot", fast_boot);
 	settings->SetBoolValue("EmuCore", "EnableFastBootFastForward", fast_boot);
 	settings->SetBoolValue("EmuCore", "EnablePINE", false);
@@ -2668,10 +2668,10 @@ static void* RunVM(void*)
 	// (AI-assisted) Fastmem is compiled in for performance, but keep a
 	// console-side escape hatch for page-fault diagnosis. The marker must be
 	// checked before CPUThreadInitialize creates the VTLB mappings.
-	const bool fastmem_disabled_by_marker = access("/data/PS4SX2/vm-no-fastmem", F_OK) == 0;
+	const bool fastmem_disabled_by_marker = access("/data/PPsuperIA2/vm-no-fastmem", F_OK) == 0;
 	settings->SetBoolValue("EmuCore/CPU/Recompiler", "EnableFastmem", !fastmem_disabled_by_marker);
 	ProbeLog("Fastmem runtime override: %s\n",
-		fastmem_disabled_by_marker ? "disabled by /data/PS4SX2/vm-no-fastmem" : "enabled");
+		fastmem_disabled_by_marker ? "disabled by /data/PPsuperIA2/vm-no-fastmem" : "enabled");
 #else
 	settings->SetBoolValue("EmuCore/CPU/Recompiler", "EnableFastmem", false);
 #endif
@@ -2680,7 +2680,7 @@ static void* RunVM(void*)
 	// (AI-assisted) Both library and VM poll scePad directly on PS4.
 	settings->SetBoolValue("InputSources", "SDL", false);
 	// (AI-assisted) The Orbis Cubeb slot routes to native PS4 AudioOut.
-	const bool audio_enabled = access("/data/PS4SX2/vm-no-audio", F_OK) != 0;
+	const bool audio_enabled = access("/data/PPsuperIA2/vm-no-audio", F_OK) != 0;
 	settings->SetStringValue("SPU2/Output", "Backend", audio_enabled ? "Cubeb" : "Null");
 	settings->SetStringValue("SPU2/Output", "SyncMode", "TimeStretch");
 	// (AI-assisted) Longer sequences suit slowed audio and need fewer overlap
@@ -2690,7 +2690,7 @@ static void* RunVM(void*)
 	// 70 ms buffer with 35 ms sequences avoids audio buffer underruns (input_short)
 	// while keeping speech and sound effects responsive and glitch-free.
 	// Needs proper testing across games on the console.
-	const bool legacy_audio = access("/data/PS4SX2/vm-audio-legacy-stretch", F_OK) == 0;
+	const bool legacy_audio = access("/data/PPsuperIA2/vm-audio-legacy-stretch", F_OK) == 0;
 	settings->SetIntValue("SPU2/Output", "BufferMS", legacy_audio ? 50 : 70);
 	settings->SetIntValue("SPU2/Output", "StretchSequenceLengthMS", legacy_audio ? 30 : 35);
 	settings->SetIntValue("SPU2/Output", "StretchSeekWindowMS", legacy_audio ? 20 : 15);
@@ -2698,18 +2698,18 @@ static void* RunVM(void*)
 	settings->SetBoolValue("SPU2/Output", "StretchUseQuickSeek", false);
 	settings->SetIntValue("SPU2/Output", "StandardVolume", 100);
 	settings->SetBoolValue("SPU2/Output", "OutputMuted", false);
-	ProbeLog("PS4 audio configuration: %s (stereo PCM16 48 kHz, main port, explicit 0 dB; disable with /data/PS4SX2/vm-no-audio)\n",
+	ProbeLog("PS4 audio configuration: %s (stereo PCM16 48 kHz, main port, explicit 0 dB; disable with /data/PPsuperIA2/vm-no-audio)\n",
 		audio_enabled ? "native AudioOut with TimeStretch" : "Null by marker");
 	PrepareEmulatorFolders(*settings);
-	const bool performance_profile = access("/data/PS4SX2/vm-profile-perf", F_OK) == 0 &&
-	                                 access("/data/PS4SX2/vm-no-perf-profile", F_OK) != 0;
+	const bool performance_profile = access("/data/PPsuperIA2/vm-profile-perf", F_OK) == 0 &&
+	                                 access("/data/PPsuperIA2/vm-no-perf-profile", F_OK) != 0;
 	s_detailed_session_metrics.store(performance_profile || s_verbose_diag ||
-		(access("/data/PS4SX2/vm-ee-hotspots", F_OK) == 0 && access("/data/PS4SX2/vm-no-ee-hotspots", F_OK) != 0) ||
-		access("/data/PS4SX2/vm-profile-ee", F_OK) == 0 || access("/data/PS4SX2/vm-profile-gs", F_OK) == 0 ||
-		access("/data/PS4SX2/vm-profile-ipu", F_OK) == 0, std::memory_order_relaxed);
-	const bool gs_profile_opt_in = access("/data/PS4SX2/vm-profile-gs", F_OK) == 0 ||
+		(access("/data/PPsuperIA2/vm-ee-hotspots", F_OK) == 0 && access("/data/PPsuperIA2/vm-no-ee-hotspots", F_OK) != 0) ||
+		access("/data/PPsuperIA2/vm-profile-ee", F_OK) == 0 || access("/data/PPsuperIA2/vm-profile-gs", F_OK) == 0 ||
+		access("/data/PPsuperIA2/vm-profile-ipu", F_OK) == 0, std::memory_order_relaxed);
+	const bool gs_profile_opt_in = access("/data/PPsuperIA2/vm-profile-gs", F_OK) == 0 ||
 	                               performance_profile || s_verbose_diag;
-	const bool gs_profile_disabled = access("/data/PS4SX2/vm-no-gs-profile", F_OK) == 0;
+	const bool gs_profile_disabled = access("/data/PPsuperIA2/vm-no-gs-profile", F_OK) == 0;
 	// Set this before CPUThreadInitialize starts the GS thread. Once GS is open,
 	// the GS thread is the sole reader of this plain bool.
 	PS4GSProfile::enabled = gs_profile_opt_in && !gs_profile_disabled;
@@ -2743,59 +2743,59 @@ static void* RunVM(void*)
 		static_cast<unsigned>(EmuConfig.Speedhacks.EECycleSkip));
 	VMBootParameters boot{};
 	GamePlatform platform = GamePlatform::Unknown;
-	g_ps4_ipu_csc_reuse = access("/data/PS4SX2/vm-no-ipu-csc-reuse", F_OK) != 0;
+	g_ps4_ipu_csc_reuse = access("/data/PPsuperIA2/vm-no-ipu-csc-reuse", F_OK) != 0;
 	ProbeLog("IPU CSC output reuse: %s (partial FIFO drain; timing unchanged)\n",
 		g_ps4_ipu_csc_reuse ? "enabled" : "disabled by marker");
-	g_ps4_ipu0_burst = access("/data/PS4SX2/vm-no-ipu-burst", F_OK) != 0;
-	ProbeLog("IPU output burst: %s (up to 32 FIFO fills per DMA event, cycles preserved; disable with /data/PS4SX2/vm-no-ipu-burst)\n",
+	g_ps4_ipu0_burst = access("/data/PPsuperIA2/vm-no-ipu-burst", F_OK) != 0;
+	ProbeLog("IPU output burst: %s (up to 32 FIFO fills per DMA event, cycles preserved; disable with /data/PPsuperIA2/vm-no-ipu-burst)\n",
 		g_ps4_ipu0_burst ? "enabled" : "disabled by marker");
 #if defined(PCSX2_PS4_VM_BOOT_JIT)
-	g_ps4_vtlb_register_cache = access("/data/PS4SX2/vm-no-vtlb-register-cache", F_OK) != 0;
+	g_ps4_vtlb_register_cache = access("/data/PPsuperIA2/vm-no-vtlb-register-cache", F_OK) != 0;
 	ProbeLog("VTLB scalar read register cache: %s (device handlers retained; Fastmem unchanged)\n",
 		g_ps4_vtlb_register_cache ? "enabled" : "disabled by marker");
 	g_ps4_vtlb_bulk_register_cache = g_ps4_vtlb_register_cache &&
-	                                 access("/data/PS4SX2/vm-no-vtlb-bulk-cache", F_OK) != 0;
+	                                 access("/data/PPsuperIA2/vm-no-vtlb-bulk-cache", F_OK) != 0;
 	g_ps4_vtlb_cached_quad_reads = g_ps4_vtlb_cached_writes = 0;
-	ProbeLog("VTLB quad read/store register cache: %s (disable with /data/PS4SX2/vm-no-vtlb-bulk-cache)\n",
+	ProbeLog("VTLB quad read/store register cache: %s (disable with /data/PPsuperIA2/vm-no-vtlb-bulk-cache)\n",
 		g_ps4_vtlb_bulk_register_cache ? "enabled (default since v0.87)" : "disabled by marker");
 	// (AI-assisted) Fase 3-B REVERTED 2026-10-12: SMC skip default ON broke GTA SLUS-20946
 	// (Unknown SPECIAL 00000001 at 00eaa1c4, Trap 00eaa1d4, stuck at 8000fe74 100% unavailable).
-	// GoW gained +18pp but GTA unbootable -> revert to exact SMC. Opt-in via /data/PS4SX2/vm-skip-smc. Needs proper testing.
-	g_ps4_skip_smc_checks = access("/data/PS4SX2/vm-skip-smc", F_OK) == 0;
-	g_ps4_smc_page_protect = !g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-smc-pages", F_OK) == 0;
+	// GoW gained +18pp but GTA unbootable -> revert to exact SMC. Opt-in via /data/PPsuperIA2/vm-skip-smc. Needs proper testing.
+	g_ps4_skip_smc_checks = access("/data/PPsuperIA2/vm-skip-smc", F_OK) == 0;
+	g_ps4_smc_page_protect = !g_ps4_skip_smc_checks && access("/data/PPsuperIA2/vm-smc-pages", F_OK) == 0;
 	ProbeLog("EE JIT manual SMC validation: %s (%s)\n",
 		g_ps4_skip_smc_checks ? "relaxed (skip per-block checks, manual protection only)" :
 		g_ps4_smc_page_protect ? "page protection (code pages read-only; a page written to falls back to exact checks)" :
 		"enabled for all games (exact block checks)",
-		g_ps4_skip_smc_checks ? "enabled by /data/PS4SX2/vm-skip-smc" :
-		g_ps4_smc_page_protect ? "JIT rápido: Seguro, /data/PS4SX2/vm-smc-pages" : "exact (reverted Fase 3-B)");
+		g_ps4_skip_smc_checks ? "enabled by /data/PPsuperIA2/vm-skip-smc" :
+		g_ps4_smc_page_protect ? "JIT rápido: Seguro, /data/PPsuperIA2/vm-smc-pages" : "exact (reverted Fase 3-B)");
 	{
 		// (AI-assisted) "Atajos del kernel": RotateThreadReadyQueue spins fast-forwarded to the next event and
-		// GetThreadId from the cache of the PS5 port (pcsx2/OrbisEEHle.h). Off with /data/PS4SX2/vm-no-kernel-hle.
-		const bool shortcuts = access("/data/PS4SX2/vm-no-kernel-hle", F_OK) != 0;
+		// GetThreadId from the cache of the PS5 port (pcsx2/OrbisEEHle.h). Off with /data/PPsuperIA2/vm-no-kernel-hle.
+		const bool shortcuts = access("/data/PPsuperIA2/vm-no-kernel-hle", F_OK) != 0;
 		g_ps4_yield_ff = shortcuts;
 		g_orbis_hle_tid.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
 		g_orbis_eret_fast.store(shortcuts ? 1 : 0, std::memory_order_relaxed);
 		g_ps4_yield_calls = g_ps4_yield_kept = g_ps4_yield_switched = g_ps4_yield_spins = g_ps4_yield_ffs = 0;
 		g_ps4_yield_ff_cycles = g_ps4_status_skips = 0;
 		g_orbis_tid_hits = g_orbis_eret_skips = 0;
-		ProbeLog("EE kernel shortcuts: %s (Atajos del kernel; off with /data/PS4SX2/vm-no-kernel-hle)\n",
+		ProbeLog("EE kernel shortcuts: %s (Atajos del kernel; off with /data/PPsuperIA2/vm-no-kernel-hle)\n",
 			shortcuts ? "on (yield spins fast-forwarded, GetThreadId cached, event tests after ERET/Status only when needed)" : "off");
 	}
 	// (AI-assisted) Exact SMC mode must inspect code on every loop iteration.
-	g_ps4_bytecopy_fusion = g_ps4_skip_smc_checks && access("/data/PS4SX2/vm-no-bytecopy-fusion", F_OK) != 0;
+	g_ps4_bytecopy_fusion = g_ps4_skip_smc_checks && access("/data/PPsuperIA2/vm-no-bytecopy-fusion", F_OK) != 0;
 	g_ps4_bytecopy_blocks = g_ps4_bytecopy_runs = g_ps4_bytecopy_bytes = 0;
 	g_ps4_bytecopy_short = g_ps4_bytecopy_deadline = g_ps4_bytecopy_mapping = g_ps4_bytecopy_state = g_ps4_bytecopy_scratch = 0;
 	g_ps4_bytecopy_last_source = g_ps4_bytecopy_last_destination = 0;
-	ProbeLog("EE byte-copy fusion: %s (disable with /data/PS4SX2/vm-no-bytecopy-fusion)\n",
+	ProbeLog("EE byte-copy fusion: %s (disable with /data/PPsuperIA2/vm-no-bytecopy-fusion)\n",
 		g_ps4_bytecopy_fusion ? "enabled with inline deadline gate, mapped RAM batches and native fallback" : "disabled by marker or exact SMC checks");
 	// Off by default since memory card saves started failing after it was added (PKG-35);
-	// /data/PS4SX2/vm-bytefill-fusion switches it back on.
-	g_ps4_bytefill_fusion = access("/data/PS4SX2/vm-bytefill-fusion", F_OK) == 0;
+	// /data/PPsuperIA2/vm-bytefill-fusion switches it back on.
+	g_ps4_bytefill_fusion = access("/data/PPsuperIA2/vm-bytefill-fusion", F_OK) == 0;
 	g_ps4_bytefill_blocks = g_ps4_bytefill_runs = g_ps4_bytefill_bytes = g_ps4_bytefill_declined = 0;
 	ProbeLog("EE byte-fill fusion: %s\n",
-		g_ps4_bytefill_fusion ? "enabled by /data/PS4SX2/vm-bytefill-fusion (memset byte loops run natively, page and event bounded)" :
-		                        "disabled (default; enable with /data/PS4SX2/vm-bytefill-fusion)");
+		g_ps4_bytefill_fusion ? "enabled by /data/PPsuperIA2/vm-bytefill-fusion (memset byte loops run natively, page and event bounded)" :
+		                        "disabled (default; enable with /data/PPsuperIA2/vm-bytefill-fusion)");
 #endif
 	// (AI-assisted) This process has never initialized Piglet. The recovery
 	// selector and the VM share only the Vulkan backend on the GS thread.
@@ -2861,7 +2861,7 @@ static void* RunVM(void*)
 		ProbeLog("Disc selection: mounting %s\n", boot.filename.c_str());
 	}
 	boot.fast_boot = fast_boot;
-	ProbeLog("Fast boot: %s (PS1 always uses full BIOS boot; PS2 override: /data/PS4SX2/vm-no-fast-boot)\n", fast_boot ? "enabled" : "disabled");
+	ProbeLog("Fast boot: %s (PS1 always uses full BIOS boot; PS2 override: /data/PPsuperIA2/vm-no-fast-boot)\n", fast_boot ? "enabled" : "disabled");
 	Error error;
 	if (s_use_vulkan_selector)
 		PS4GameMenu::ShowLoading(45, "Iniciando la máquina virtual...");
@@ -2880,19 +2880,19 @@ static void* RunVM(void*)
 		Pad::SetControllerState(0, PadDualshock2::Inputs::PAD_ANALOG, 1.0f);
 		Pad::SetControllerState(0, PadDualshock2::Inputs::PAD_ANALOG, 0.0f);
 		ProbeLog("Controller: DualShock 2 analog mode enabled; both sticks and analog triggers forwarded.\n");
-		ProbeLog("Verbose diagnostics: %s (single marker /data/PS4SX2/vm-verbose-log forces 1s heartbeat, TimedWaitGS, and GS/EE hotspot sampling)\n",
+		ProbeLog("Verbose diagnostics: %s (single marker /data/PPsuperIA2/vm-verbose-log forces 1s heartbeat, TimedWaitGS, and GS/EE hotspot sampling)\n",
 			s_verbose_diag ? "ENABLED" : "disabled");
 		s_run_timer.Reset();
-		const bool hotspot_marker = access("/data/PS4SX2/vm-ee-hotspots", F_OK) == 0 && access("/data/PS4SX2/vm-no-ee-hotspots", F_OK) != 0;
+		const bool hotspot_marker = access("/data/PPsuperIA2/vm-ee-hotspots", F_OK) == 0 && access("/data/PPsuperIA2/vm-no-ee-hotspots", F_OK) != 0;
 		PS4EEHotspots::Reset(hotspot_marker || s_verbose_diag);
 		PS4EEHotspots::ResetVU1ProgramProfile(hotspot_marker || s_verbose_diag);
 		// (AI-assisted) The CPU sampler (ps4/core/CPUSamplerPS4.cpp) with full diagnostics: which functions each
-		// emulation thread spends its time in. Off with /data/PS4SX2/vm-no-cpu-sampler.
-		if ((hotspot_marker || s_verbose_diag) && access("/data/PS4SX2/vm-no-cpu-sampler", F_OK) != 0)
+		// emulation thread spends its time in. Off with /data/PPsuperIA2/vm-no-cpu-sampler.
+		if ((hotspot_marker || s_verbose_diag) && access("/data/PPsuperIA2/vm-no-cpu-sampler", F_OK) != 0)
 			PS4CPUSampler::Start();
 		ProbeLog("VU1 program sampling: %s (all entries; per-second run and guest-cycle counts by PC)\n",
 			(hotspot_marker || s_verbose_diag) ? "enabled" : "disabled for performance");
-		ProbeLog("EE hotspots: %s; event and IPU-call frequencies, not CPU-time shares (disable with /data/PS4SX2/vm-no-ee-hotspots)\n",
+		ProbeLog("EE hotspots: %s; event and IPU-call frequencies, not CPU-time shares (disable with /data/PPsuperIA2/vm-no-ee-hotspots)\n",
 			PS4EEHotspots::enabled ? "enabled" : "disabled");
 #if defined(PCSX2_PS4_VM_EE_BLOCK_PROFILE)
 		const bool block_profile_requested = hotspot_marker || s_verbose_diag;
@@ -2907,10 +2907,10 @@ static void* RunVM(void*)
 		// (AI-assisted) Keep deep profiling opt-in: PS1 can reach over a million
 		// event polls per second. Normal FPS/CPU metrics and heartbeat stay active.
 		PS4WorkerProfile::enabled.store(performance_profile, std::memory_order_relaxed);
-		PS4EEEventProfile::s_sampling.enabled = ((performance_profile || access("/data/PS4SX2/vm-profile-ee", F_OK) == 0) && access("/data/PS4SX2/vm-no-ee-profile", F_OK) != 0) || s_verbose_diag;
+		PS4EEEventProfile::s_sampling.enabled = ((performance_profile || access("/data/PPsuperIA2/vm-profile-ee", F_OK) == 0) && access("/data/PPsuperIA2/vm-no-ee-profile", F_OK) != 0) || s_verbose_diag;
 		PS4EEEventProfile::s_sampling.gaps_only = false;
 		PS4EEEventProfile::s_sampling.gap_observer = PS4EEEventProfile::RecordGap;
-		ProbeLog("Performance diagnosis: workers=%d EE_phases=%d sample_ratio=1/1024; opt-in with /data/PS4SX2/vm-profile-perf\n",
+		ProbeLog("Performance diagnosis: workers=%d EE_phases=%d sample_ratio=1/1024; opt-in with /data/PPsuperIA2/vm-profile-perf\n",
 			performance_profile ? 1 : 0, PS4EEEventProfile::s_sampling.enabled ? 1 : 0);
 		s_host_poll_gate.Reset();
 		ProbeLog("Host clock gate runtime: max_calls=%u cycle_interval=%u input_interval_ms=10\n",
@@ -3004,9 +3004,9 @@ static void* RunVM(void*)
 
 int main()
 {
-	mkdir("/data/PS4SX2", 0777);
+	mkdir("/data/PPsuperIA2", 0777);
 	// (AI-assisted) Keep all runtime diagnostics together for FTP collection.
-	mkdir("/data/PS4SX2/logs", 0777);
+	mkdir("/data/PPsuperIA2/logs", 0777);
 	const int migrated_logs = MigrateLegacyLogs();
 	const std::string leftover_summary = SessionSummary::KeepLeftover();
 	const auto archived_logs = PS4SessionLogs::ArchivePrevious(leftover_summary.c_str());
@@ -3014,7 +3014,7 @@ int main()
 	const int log_flags = O_WRONLY | O_CREAT | (archived_logs.error ? O_APPEND : O_TRUNC);
 	// (AI-assisted) Redirect descriptors without reopening or altering libc FILE
 	// objects. The GS diagnostics use ProbeLog directly; needs proper testing.
-	const char* stream_paths[] = {"/data/PS4SX2/logs/PCSX2-vm-stdout.log", "/data/PS4SX2/logs/PCSX2-vm-stderr.log"};
+	const char* stream_paths[] = {"/data/PPsuperIA2/logs/PCSX2-vm-stdout.log", "/data/PPsuperIA2/logs/PCSX2-vm-stderr.log"};
 	for (int stream = 0; stream < 2; stream++)
 	{
 		const int fd = open(stream_paths[stream], log_flags, 0666);
@@ -3027,23 +3027,23 @@ int main()
 			}
 		}
 	}
-	s_log = open("/data/PS4SX2/logs/PCSX2-vm-boot.log", log_flags, 0666);
-	s_verbose_diag = access("/data/PS4SX2/vm-verbose-log", F_OK) == 0;
-	const bool synchronous_log = access("/data/PS4SX2/vm-sync-log", F_OK) == 0 || s_verbose_diag;
-	const bool kernel_log = access("/data/PS4SX2/vm-kernel-log", F_OK) == 0 || s_verbose_diag;
+	s_log = open("/data/PPsuperIA2/logs/PCSX2-vm-boot.log", log_flags, 0666);
+	s_verbose_diag = access("/data/PPsuperIA2/vm-verbose-log", F_OK) == 0;
+	const bool synchronous_log = access("/data/PPsuperIA2/vm-sync-log", F_OK) == 0 || s_verbose_diag;
+	const bool kernel_log = access("/data/PPsuperIA2/vm-kernel-log", F_OK) == 0 || s_verbose_diag;
 	const int log_thread_result = PS4ProbeLogger::Start(s_log, synchronous_log, kernel_log);
 	s_light_logs = !PS4SessionLogs::FullDiagnostics();
 	if (s_light_logs)
 		PS4ProbeLogger::SetSizeLimit(LightBootLogLimit, LightBootLogHead);
-	// Live telemetry to PC debug server (reads /data/PS4SX2/telemetry.conf). Needs proper testing.
+	// Live telemetry to PC debug server (reads /data/PPsuperIA2/telemetry.conf). Needs proper testing.
 	const bool telemetry_started = PS4Telemetry::Start();
 	// Record entry before module loading, so a stalled re-launch still has a startup marker.
 	ProbeLog("PS4SX2 Emu 1.00 CHD (AI-assisted) BUILD: PS4SX2-EMU-1.00-CHD-SMC-TELEMETRY\n");
 	ProbeLog("PS4SX2 build id: %s\n", PCSX2_VM_BUILD_ID);
 	ProbeLog("Telemetry: start=%d\n", telemetry_started ? 1 : 0);
 	PS4Telemetry::Stage("boot");
-	ProbeLog("Telemetry: PC debug server target from /data/PS4SX2/telemetry.conf (create with 'host=PC_IP port=19423')\n");
-	ProbeLog("Log directory: /data/PS4SX2/logs migrated=%d\n", migrated_logs);
+	ProbeLog("Telemetry: PC debug server target from /data/PPsuperIA2/telemetry.conf (create with 'host=PC_IP port=19423')\n");
+	ProbeLog("Log directory: /data/PPsuperIA2/logs migrated=%d\n", migrated_logs);
 	ProbeLog("Logs: %s\n", s_light_logs ?
 		"light (Diagnóstico completo: No): boot log cut back past 2 MB, stdout/stderr past 1 MB, last 10 sessions kept, no USB copy" :
 		"full (Diagnóstico completo: Sí): whole logs, last 20 sessions kept, copied to a USB drive");
@@ -3066,7 +3066,7 @@ int main()
 	// and benefits all games during busy loops. Needs proper testing on input latency and slow titles.
 	// (AI-assisted) Fase 2: HostPollGate 1024/524288 -> 2048/1M. FMV loops hit VMHostPoll ~600k/s;
 	// doubling the gate halves Host_clock_checks and CPU queue fences; input stays 100 Hz via 10ms throttle. Needs proper testing.
-	const bool legacy_host_poll = access("/data/PS4SX2/vm-legacy-host-poll", F_OK) == 0;
+	const bool legacy_host_poll = access("/data/PPsuperIA2/vm-legacy-host-poll", F_OK) == 0;
 	const u32 host_poll_calls = legacy_host_poll ? 64 : 2048;
 	const u32 host_poll_cycles = legacy_host_poll ? 32768 : 1048576;
 	s_host_poll_gate = HostPollGate(host_poll_calls, host_poll_cycles);
@@ -3094,8 +3094,8 @@ int main()
 		return 1;
 	}
 	// Old one-shot files must not bypass the library after this package update.
-	unlink("/data/PS4SX2/vm-launch-request");
-	unlink("/data/PS4SX2/vm-launch-request.tmp");
+	unlink("/data/PPsuperIA2/vm-launch-request");
+	unlink("/data/PPsuperIA2/vm-launch-request.tmp");
 	s_use_vulkan_selector = true;
 	ProbeLog("STAGE: unified Vulkan library and VM; SDL/Piglet disabled\n");
 	{
@@ -3157,12 +3157,12 @@ int main()
 	else if (s_game_session && !UsbLog::SyncFinalMetadata(final_archive.directory))
 		std::fprintf(stderr, "Session archive: final session metadata remains in internal archive %s\n",
 			final_archive.directory);
-	if (PS4Primal::ExecRequested())
+	if (PPEmu::ExecRequested())
 	{
 		// Combined package (PS4SX2 + Sony's emulator): replace this process with the
-		// emulator; it reads the chosen game from /data/ps2launcher/juego.txt.
-		const int exec_result = sceSystemServiceLoadExec(PS4Primal::ExecPath(), nullptr);
-		std::fprintf(stderr, "Primal exec failed: %#x\n", static_cast<unsigned>(exec_result));
+		// emulator; it reads the chosen game from /data/PPsuperIA2/emulador/juego.txt.
+		const int exec_result = sceSystemServiceLoadExec(PPEmu::ExecPath(), nullptr);
+		std::fprintf(stderr, "Main emulator exec failed: %#x\n", static_cast<unsigned>(exec_result));
 	}
 	if (relaunch_main_menu)
 	{

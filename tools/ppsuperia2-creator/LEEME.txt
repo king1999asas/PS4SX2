@@ -1,0 +1,32 @@
+PPsuperIA2 - Emulador de PS2 para PS4 (con GoldHEN)
+=====================================================
+
+QUÉ NECESITAS
+- Una PS4 con GoldHEN.
+- Tu copia de un juego de "PS2 Classics" para PS4 (por ejemplo Primal):
+  su archivo PKG en el PC, o el juego instalado en la PS4.
+  De ese juego sale el emulador principal: PPsuperIA2 no lo incluye.
+- Tus juegos de PS2 en formato ISO (en un USB o en el disco de la PS4).
+
+CREAR EL PKG (una sola vez)
+1. Abre "Crear PPsuperIA2.exe".
+   Si Windows avisa (SmartScreen): "Más información" > "Ejecutar de todas formas".
+2. Elige:
+   1) si tienes el PKG del juego en el PC (se abre una ventana para elegirlo), o
+   2) si lo tienes instalado en la PS4: ábrelo en la PS4, activa el FTP de GoldHEN
+      y escribe la IP de la PS4.
+3. En esta carpeta aparece PPsuperIA2.pkg. Instálalo en la PS4
+   (GoldHEN > Package Installer, o desde un USB).
+
+JUGAR
+1. Abre PPsuperIA2 en la PS4.
+2. Ajustes > Carpeta de juegos: elige el USB o la carpeta con tus ISO > "Usar esta carpeta".
+3. Ajustes > Emulador de PS2: PPsuperIA2.
+4. Biblioteca > elige el juego > X.
+
+MÁS
+- Cada juego usa solo sus ajustes conocidos. Para añadir los tuyos, crea en la PS4
+  /data/PPsuperIA2/ajustes-emulador/SERIAL.txt (por ejemplo SLES-51897.txt) con una
+  opción por línea.
+- Emulador de PS2: PCSX2 usa el emulador interno (para BIN/CHD o si un juego falla).
+- Licencias de PPsuperIA2 y de LibOrbisPkg: carpeta "licencias".

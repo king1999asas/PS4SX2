@@ -2,9 +2,9 @@
 //
 // PS4 coredumps are encrypted and klog is shared with other tools, so the app reports its own
 // crashes: a constructor that runs before all others (priority 101) starts
-// /data/PS4SX2/boot-trace.log and installs a handler for fatal signals that appends the
+// /data/PPsuperIA2/boot-trace.log and installs a handler for fatal signals that appends the
 // signal, fault address, registers and the code addresses found on the stack to
-// /data/PS4SX2/crash.log. Addresses are printed relative to the start of .text, i.e. as ELF
+// /data/PPsuperIA2/crash.log. Addresses are printed relative to the start of .text, i.e. as ELF
 // virtual addresses: symbolize with `llvm-symbolizer --obj=<elf> 0x...`.
 //
 // Handlers installed later (Dolphin's fastmem handler) chain to this one for faults they don't
@@ -43,12 +43,12 @@ int g_traceFd = -1;
 // Opened on first use: the heap may log before this file's constructor runs.
 int traceFd() {
     if (g_traceFd < 0) {
-        mkdir("/data/PS4SX2", 0777);
+        mkdir("/data/PPsuperIA2", 0777);
         // A game start (launch.txt from the XMB) writes boot-trace.log; the XMB writes
         // xmb-trace.log, so restarting into the XMB keeps the last game's trace.
         struct stat st;
-        const bool game = stat("/data/PS4SX2/launch.txt", &st) == 0;
-        g_traceFd = open(game ? "/data/PS4SX2/boot-trace.log" : "/data/PS4SX2/xmb-trace.log",
+        const bool game = stat("/data/PPsuperIA2/launch.txt", &st) == 0;
+        g_traceFd = open(game ? "/data/PPsuperIA2/boot-trace.log" : "/data/PPsuperIA2/xmb-trace.log",
                          O_WRONLY | O_CREAT | O_TRUNC, 0666);
     }
     return g_traceFd;
@@ -96,7 +96,7 @@ void crashHandler(int sig, siginfo_t* info, void* context) {
     if (s_depth++ > 0)
         return;  // crashed while reporting: give up
 
-    const int fd = open("/data/PS4SX2/crash.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+    const int fd = open("/data/PPsuperIA2/crash.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd >= 0) {
         const auto* regs = reinterpret_cast<const uint64_t*>(static_cast<char*>(context) + kMcontextOffset);
         const uint64_t rip = regs[kRipIndex];
@@ -136,7 +136,7 @@ void crashHandler(int sig, siginfo_t* info, void* context) {
         char* name = abi::__cxa_demangle(type->name(), nullptr, nullptr, &status);
         snprintf(message, sizeof(message), "uncaught exception %s", name ? name : type->name());
     }
-    const int fd = open("/data/PS4SX2/crash.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+    const int fd = open("/data/PPsuperIA2/crash.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd >= 0) {
         writeFormat(fd, "\n=== %s\n", message);
         close(fd);
@@ -146,7 +146,27 @@ void crashHandler(int sig, siginfo_t* info, void* context) {
     abort();
 }
 
+// (AI-assisted) PS4SX2 -> PPsuperIA2: move the old data folder (games, settings, saves,
+// covers, logs) to /data/PPsuperIA2 once, before anything creates the new one, and give
+// the main-emulator files their new names. Needs proper testing on the console.
+void migrateDataFolder() {
+    struct stat st;
+    if (stat("/data/PS4SX2", &st) != 0 || !S_ISDIR(st.st_mode))
+        return;
+    // An empty new folder (left by an earlier failed attempt) is removed; a populated one wins.
+    if (stat("/data/PPsuperIA2", &st) == 0 && rmdir("/data/PPsuperIA2") != 0)
+        return;
+    if (rename("/data/PS4SX2", "/data/PPsuperIA2") != 0)
+        return;
+    rename("/data/PPsuperIA2/primal", "/data/PPsuperIA2/ajustes-emulador");
+    rename("/data/PPsuperIA2/vm-use-primal", "/data/PPsuperIA2/vm-use-ppsuperia2");
+    rename("/data/PPsuperIA2/vm-primal-log", "/data/PPsuperIA2/vm-emulador-log");
+    rename("/data/PPsuperIA2/primal-titleid.txt", "/data/PPsuperIA2/emulador-titleid.txt");
+    rename("/data/ps2launcher", "/data/PPsuperIA2/emulador");
+}
+
 __attribute__((constructor(101))) void earlyInit() {
+    migrateDataFolder();
     if (traceFd() >= 0)
         writeFormat(traceFd(), "static init (text at %p)\n", static_cast<void*>(__text_start));
     std::set_terminate(terminateHandler);
@@ -179,7 +199,7 @@ extern "C" __attribute__((noinline)) void ps4_trace_callers(const char* what) {
     ps4_boot_trace(line);
 }
 
-// Appends a line to /data/PS4SX2/boot-trace.log (startup milestones), prefixed with the
+// Appends a line to /data/PPsuperIA2/boot-trace.log (startup milestones), prefixed with the
 // seconds since the first trace line.
 extern "C" void ps4_boot_trace(const char* stage) {
     const int fd = traceFd();

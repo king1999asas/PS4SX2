@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- (AI-assisted) "Crear PPsuperIA2": builds the PPsuperIA2 PKG on the user's PC from the
+       PPsuperIA2 files plus the emulator files of the user's own PS2 Classics game. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>CrearPPsuperIA2</AssemblyName>
+    <RootNamespace>CrearPPsuperIA2</RootNamespace>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationIcon>icono.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>PPsuperIA2</Product>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0021;SYSLIB0022;SYSLIB0023;NETSDK1138</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(LibOrbisPkgDir)\LibOrbisPkg.Core\LibOrbisPkg.Core.csproj" />
+  </ItemGroup>
+</Project>

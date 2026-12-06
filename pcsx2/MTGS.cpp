@@ -450,8 +450,8 @@ void MTGS::MainLoop()
 				// (vk-285-84). Core 4 is the GS thread's alone, so the spin takes nothing from the
 				// others, while a sleeping GS thread made the EE (the bottleneck when the game is at
 				// 85-99%) pay a kernel semaphore signal to wake it for new work, and then waited out
-				// the wake-up. /data/PS4SX2/vm-gs-no-spin sleeps at once again. Needs proper testing.
-				static const bool s_gs_spin = access("/data/PS4SX2/vm-gs-no-spin", F_OK) != 0;
+				// the wake-up. /data/PPsuperIA2/vm-gs-no-spin sleeps at once again. Needs proper testing.
+				static const bool s_gs_spin = access("/data/PPsuperIA2/vm-gs-no-spin", F_OK) != 0;
 				if (s_gs_spin)
 					s_sem_event.WaitForWorkWithSpin();
 				else
@@ -660,9 +660,9 @@ void MTGS::MainLoop()
 							// in Bee Movie's city its waits for a VU1 program averaged ~54 us: past 20 us it slept,
 							// so the VU thread (the bottleneck there) paid a kernel semaphore signal at the end of
 							// ~13,000 programs a second to wake it, and the GS thread then lost the wake-up latency.
-							// /data/PS4SX2/vm-gs-short-spin restores 20 us. Needs proper testing.
+							// /data/PPsuperIA2/vm-gs-short-spin restores 20 us. Needs proper testing.
 #if defined(PCSX2_PS4_VM_BOOT)
-							static const u32 s_gs_vu_spin_ns = access("/data/PS4SX2/vm-gs-short-spin", F_OK) == 0 ? 20000u : 250000u;
+							static const u32 s_gs_vu_spin_ns = access("/data/PPsuperIA2/vm-gs-short-spin", F_OK) == 0 ? 20000u : 250000u;
 #else
 							static constexpr u32 s_gs_vu_spin_ns = 20000u;
 #endif

@@ -59,7 +59,7 @@ struct alignas(64) OrbisTidCache
 extern OrbisTidCache g_orbis_tid;
 
 #if defined(PCSX2_PS4_VM_BOOT)
-// (AI-assisted) PS4, "Atajos del kernel" (main.cpp; on unless /data/PS4SX2/vm-no-kernel-hle).
+// (AI-assisted) PS4, "Atajos del kernel" (main.cpp; on unless /data/PPsuperIA2/vm-no-kernel-hle).
 //
 // Threads that wait by calling RotateThreadReadyQueue in a loop (KH2's prologue video: ~150,000 calls a
 // second, 2/3 of the EE's time with two event tests per call) give the CPU only to each other: the threads

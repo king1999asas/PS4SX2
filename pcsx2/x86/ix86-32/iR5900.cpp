@@ -73,7 +73,7 @@ std::atomic<int> g_orbis_rec_nocount{0};
 // on entry. The launcher may omit that prologue to measure its full cost.
 // Self-modifying guest code needs proper console testing before this is safe.
 bool g_ps4_skip_smc_checks = false;
-// (AI-assisted) "JIT rápido: Seguro" (/data/PS4SX2/vm-smc-pages): code pages are write-protected
+// (AI-assisted) "JIT rápido: Seguro" (/data/PPsuperIA2/vm-smc-pages): code pages are write-protected
 // (mmap_PS4ProtectCodePage, vtlb.cpp) instead of checking each block's code before every run.
 bool g_ps4_smc_page_protect = false;
 extern bool mmap_PS4ProtectCodePage(u32 paddr);

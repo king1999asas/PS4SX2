@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0+
-// (AI-assisted) See PrimalLauncher.h. The Sony emulator itself is never part of
+// (AI-assisted) See MainEmuLauncher.h. The Sony emulator itself is never part of
 // this project: it lives only in the launcher package the user builds locally.
-#include "PrimalLauncher.h"
-#include "PrimalConfigs.h"
+#include "MainEmuLauncher.h"
+#include "MainEmuConfigs.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -16,7 +16,7 @@ extern void ProbeLog(const char* format, ...);
 // Declared here instead of through the Orbis headers so the parameter block's
 // layout (LightningMods' LncAppParam, as used by Itemzflow) is explicit.
 extern "C" {
-struct PS4PrimalLncAppParam
+struct PPEmuLncAppParam
 {
 	uint32_t size;
 	uint32_t user_id;
@@ -31,17 +31,17 @@ int32_t sceSystemServiceParamGetInt(int32_t param_id, int32_t* value);
 int32_t sceUserServiceGetInitialUser(int32_t* user_id);
 }
 
-namespace PS4Primal
+namespace PPEmu
 {
 	namespace
 	{
-		constexpr const char* LauncherDirectory = "/data/ps2launcher";
-		constexpr const char* GameFile = "/data/ps2launcher/juego.txt";
-		constexpr const char* UserConfigDirectory = "/data/PS4SX2/primal";
-		constexpr const char* TitleIdFile = "/data/PS4SX2/primal-titleid.txt";
+		constexpr const char* LauncherDirectory = "/data/PPsuperIA2/emulador";
+		constexpr const char* GameFile = "/data/PPsuperIA2/emulador/juego.txt";
+		constexpr const char* UserConfigDirectory = "/data/PPsuperIA2/ajustes-emulador";
+		constexpr const char* TitleIdFile = "/data/PPsuperIA2/emulador-titleid.txt";
 		constexpr const char* DefaultTitleId = "SLUS99999";
 		constexpr int32_t ParamIdLanguage = 1;
-		constexpr const char* BundledEboot = "/app0/primal/eboot.bin";
+		constexpr const char* BundledEboot = "/app0/emulador/eboot.bin";
 		bool s_exec_requested = false;
 
 		std::string ReadText(const std::string& path, size_t limit)
@@ -119,14 +119,14 @@ namespace PS4Primal
 			return nullptr;
 		}
 
-		using LaunchAppFunction = int32_t (*)(const char* title_id, const char* argv[], PS4PrimalLncAppParam* param);
+		using LaunchAppFunction = int32_t (*)(const char* title_id, const char* argv[], PPEmuLncAppParam* param);
 
 		LaunchAppFunction FindLaunchApp(const char*& name)
 		{
 			const int module = sceKernelLoadStartModule("/system/common/lib/libSceSystemService.sprx", 0, nullptr, 0, nullptr, nullptr);
 			if (module < 0)
 			{
-				ProbeLog("Primal: libSceSystemService load -> %#x\n", static_cast<unsigned>(module));
+				ProbeLog("Main emulator: libSceSystemService load -> %#x\n", static_cast<unsigned>(module));
 				return nullptr;
 			}
 			for (const char* candidate : {"sceLncUtilLaunchApp", "sceSystemServiceLaunchApp"})
@@ -138,7 +138,7 @@ namespace PS4Primal
 					return reinterpret_cast<LaunchAppFunction>(address);
 				}
 			}
-			ProbeLog("Primal: no launch function in libSceSystemService (module %#x)\n", static_cast<unsigned>(module));
+			ProbeLog("Main emulator: no launch function in libSceSystemService (module %#x)\n", static_cast<unsigned>(module));
 			return nullptr;
 		}
 
@@ -194,10 +194,10 @@ namespace PS4Primal
 		if (!serial.empty())
 			text += "--ps2-title-id=" + serial + "\n";
 		text += std::string("--ps2-lang=") + LanguageName() + "\n";
-		// The emulator's own log only when asked for (/data/PS4SX2/vm-primal-log):
+		// The emulator's own log only when asked for (/data/PPsuperIA2/vm-emulador-log):
 		// writing it while a game streams from disc can cause hitches.
-		text += "--path-emulog=\"/data/ps2launcher\"\n";
-		text += access("/data/PS4SX2/vm-primal-log", F_OK) == 0 ? "--emulog-file=1\n" : "--emulog-file=0\n";
+		text += "--path-emulog=\"/data/PPsuperIA2/emulador\"\n";
+		text += access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0 ? "--emulog-file=1\n" : "--emulog-file=0\n";
 		const char* known = serial.empty() ? nullptr : KnownConfig(serial);
 		if (known)
 			text += std::string("# Ajustes conocidos para ") + serial + "\n" + known;
@@ -207,22 +207,22 @@ namespace PS4Primal
 			text += "# Ajustes propios (" + std::string(UserConfigDirectory) + "/" + serial + ".txt)\n" + user + "\n";
 		if (!WriteText(GameFile, text))
 		{
-			message = "No se pudo escribir /data/ps2launcher/juego.txt.";
-			ProbeLog("Primal: could not write %s\n", GameFile);
+			message = "No se pudo escribir /data/PPsuperIA2/emulador/juego.txt.";
+			ProbeLog("Main emulator: could not write %s\n", GameFile);
 			return false;
 		}
 		if (Bundled())
 		{
 			// Combined package: main() execs the emulator once the launcher has closed.
 			s_exec_requested = true;
-			ProbeLog("Primal: %s serial=%s config=%s user=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
+			ProbeLog("Main emulator: %s serial=%s config=%s user=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
 				known ? "yes" : "no", user.empty() ? "no" : "yes", BundledEboot);
 			message = "Abriendo " + name + " con PPsuperIA2...";
 			return true;
 		}
 		int32_t user_id = 0;
 		sceUserServiceGetInitialUser(&user_id);
-		PS4PrimalLncAppParam param{};
+		PPEmuLncAppParam param{};
 		param.size = sizeof(param);
 		param.user_id = static_cast<uint32_t>(user_id);
 		param.check_flag = 2;
@@ -235,7 +235,7 @@ namespace PS4Primal
 			return false;
 		}
 		const int32_t result = launch_app(title_id.c_str(), nullptr, &param);
-		ProbeLog("Primal: %s serial=%s config=%s user=%s %s(%s) -> %#x\n", image_path.c_str(), serial.c_str(),
+		ProbeLog("Main emulator: %s serial=%s config=%s user=%s %s(%s) -> %#x\n", image_path.c_str(), serial.c_str(),
 			known ? "yes" : "no", user.empty() ? "no" : "yes", function_name, title_id.c_str(), static_cast<unsigned>(result));
 		if (result < 0)
 		{
@@ -265,7 +265,7 @@ namespace PS4Primal
 			const std::string logs = "/mnt/usb" + std::to_string(i) + "/logs";
 			struct stat info{};
 			if (stat(logs.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && access(logs.c_str(), W_OK) == 0)
-				target = logs + "/primal";
+				target = logs + "/emulador";
 		}
 		if (target.empty())
 		{
@@ -283,6 +283,6 @@ namespace PS4Primal
 				++copied;
 		}
 		closedir(source);
-		ProbeLog("Primal: copied %u log/config files to %s\n", copied, target.c_str());
+		ProbeLog("Main emulator: copied %u log/config files to %s\n", copied, target.c_str());
 	}
-} // namespace PS4Primal
+} // namespace PPEmu
