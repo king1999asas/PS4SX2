@@ -246,6 +246,10 @@ jobs:
           git -C "$env:RUNNER_TEMP/LibOrbisPkg" checkout -q $env:LIBORBISPKG_COMMIT
           $core = "$env:RUNNER_TEMP/LibOrbisPkg/LibOrbisPkg.Core/LibOrbisPkg.Core.csproj"
           (Get-Content -Raw $core).Replace('netcoreapp3.0', 'net8.0') | Set-Content -Encoding utf8 $core
+          # LibOrbisPkg is third-party code written for .NET Core 3.0: hide its .NET 8 obsolescence
+          # and naming warnings (SYSLIB0021 AesManaged, SYSLIB0048 RSA.DecryptValue in an unused path,
+          # CS8981 lowercase type names). Our own project keeps all warnings.
+          Set-Content -Encoding utf8 "$env:RUNNER_TEMP/LibOrbisPkg/Directory.Build.props" '<Project><PropertyGroup><NoWarn>$(NoWarn);SYSLIB0021;SYSLIB0048;CS8981</NoWarn></PropertyGroup></Project>'
           dotnet publish tools/ppsuperia2-creator/CrearPPsuperIA2.csproj -c Release -o kit-bin "-p:LibOrbisPkgDir=$env:RUNNER_TEMP/LibOrbisPkg"
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
           Get-ChildItem kit-bin | Format-Table Name, Length

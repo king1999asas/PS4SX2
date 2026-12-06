@@ -563,7 +563,7 @@ namespace PS4GameMenu
 				{"No", "Partículas (básico)", "Partículas, brillos y reflejos"}, 3},
 			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PPsuperIA2.",
 				{"Alta", "Normal"}, 2},
-			{"Diagnóstico completo", "Para pruebas: logs completos con perfiles y copia al USB (20 partidas). Añade carga. Con No: un log pequeño de las 10 últimas.",
+			{"Diagnóstico completo", "Para pruebas: logs completos con perfiles y copia al USB (20 partidas), también del emulador PPsuperIA2. Añade carga. Con No: un log pequeño de las 10 últimas.",
 				{"No", "Sí"}, 2},
 			{"Emulador de PS2", "PPsuperIA2: el emulador principal, más rápido en muchos juegos (solo ISO). PCSX2: el emulador interno, para BIN y CHD o si un juego falla. Los juegos de PS1 siempre usan PCSX2.",
 				{"PCSX2", "PPsuperIA2"}, 2},
@@ -709,6 +709,7 @@ namespace PS4GameMenu
 					set("vm-profile-ee", value == 1);
 					set("vm-profile-gs", value == 1);
 					set("vm-profile-ipu", value == 1);
+					set("vm-emulador-log", value == 1); // (AI-assisted) also the main emulator's own log
 					break;
 			}
 		}
