@@ -24,7 +24,7 @@ ROWS = [
     ('Formato de imagen', 'Pantalla completa 16:9 o la imagen original 4:3'),
     ('Velocidad', 'Rápida y Máxima aceleran el juego, por ejemplo en escenas lentas'),
     ('Trucos', 'Activa o pausa los trucos que elegiste en la biblioteca'),
-    ('Prueba de salida', 'Prueba: escribe un registro y termina el emulador'),
+    ('Volver a la biblioteca', 'Botón PS > Cerrar aplicación, y luego abre PPsuperIA2'),
 ]
 VALUES = ['16:9', '4:3', 'Normal', 'Rápida', 'Máxima', 'Activados', 'En pausa', 'Sin trucos']
 
