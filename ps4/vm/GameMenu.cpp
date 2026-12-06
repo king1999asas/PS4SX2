@@ -1558,6 +1558,8 @@ namespace PS4GameMenu
 
 			~IntroAudio() { Finish(); }
 
+			void Stop() { m_stop.store(true, std::memory_order_relaxed); }
+
 		private:
 			static constexpr size_t Grain = 512;
 			static void* ThreadEntry(void* context)
@@ -1569,7 +1571,7 @@ namespace PS4GameMenu
 			void Run()
 			{
 				alignas(64) int16_t buffer[Grain * 2]{};
-				for (size_t offset = 0; offset < m_samples.size(); offset += Grain * 2)
+				for (size_t offset = 0; offset < m_samples.size() && !m_stop.load(std::memory_order_relaxed); offset += Grain * 2)
 				{
 					const size_t count = std::min(Grain * 2, m_samples.size() - offset);
 					std::memset(buffer, 0, sizeof(buffer));
@@ -1585,12 +1587,24 @@ namespace PS4GameMenu
 			}
 
 			std::vector<int16_t> m_samples;
+			std::atomic<bool> m_stop{false};
 			int m_handle = -1;
 			pthread_t m_thread{};
 			bool m_started = false;
 		};
 
-		void PlayStartupSequence()
+		// X, O or OPTIONS skips the intro video (a button already held at launch does not).
+		bool IntroSkipPressed(int pad, u32& previous)
+		{
+			OrbisPadData data{};
+			if (pad < 0 || scePadReadState(pad, &data) != 0 || !data.connected)
+				return false;
+			const u32 pressed = data.buttons & ~previous;
+			previous = data.buttons;
+			return (pressed & (ORBIS_PAD_BUTTON_CROSS | ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_OPTIONS)) != 0;
+		}
+
+		void PlayStartupSequence(int pad)
 		{
 			ProbeLog("STAGE: branded startup loading\n");
 			constexpr double loading_seconds = 2.35;
@@ -1641,20 +1655,35 @@ namespace PS4GameMenu
 			PresentIntroFrame(frame);
 			IntroAudio audio;
 			audio.Start();
+			u32 held = 0;
+			IntroSkipPressed(pad, held);
+			bool skipped = false;
 			Common::Timer video_timer;
-			for (unsigned index = 2; index <= frame_count; index++)
+			for (unsigned index = 2; index <= frame_count && !skipped; index++)
 			{
 				std::snprintf(path, sizeof(path), "%s/frame_%03u.jpg", IntroDirectory, index);
 				auto next = LoadImageFile(path, "intro frame", false);
 				if (!next)
 					break;
 				const double deadline = static_cast<double>(index - 1) / fps;
-				while (video_timer.GetTimeSeconds() < deadline)
+				while (!skipped && video_timer.GetTimeSeconds() < deadline)
+				{
+					skipped = IntroSkipPressed(pad, held);
 					Threading::Sleep(1);
-				PresentIntroFrame(next);
+				}
+				if (!skipped)
+					PresentIntroFrame(next);
 			}
-			while (video_timer.GetTimeSeconds() < static_cast<double>(frame_count) / fps)
+			while (!skipped && video_timer.GetTimeSeconds() < static_cast<double>(frame_count) / fps)
+			{
+				skipped = IntroSkipPressed(pad, held);
 				Threading::Sleep(1);
+			}
+			if (skipped)
+			{
+				audio.Stop();
+				ProbeLog("Startup intro: skipped at %.2f s\n", video_timer.GetTimeSeconds());
+			}
 			audio.Finish();
 			HideIntro();
 			ProbeLog("Startup intro: finished frames=%u fps=%.3f\n", frame_count, fps);
@@ -1681,7 +1710,7 @@ namespace PS4GameMenu
 		PresentStartupLoading(0, 0.0f);
 		// Keep the system pic1 visible until the first Vulkan loading frame exists.
 		sceSystemServiceHideSplashScreen();
-		PlayStartupSequence();
+		PlayStartupSequence(pad);
 		MigrateSettings();
 		InitializeDefaultProfile();
 		InstallBundledPatches();
@@ -2390,7 +2419,7 @@ namespace PS4GameMenu
 			const float scale = std::min(size.x / 1920.0f, size.y / 1080.0f);
 			const ImVec2 origin((size.x - 1920.0f * scale) * 0.5f, (size.y - 1080.0f * scale) * 0.5f);
 			const auto point = [&](float x, float y) { return ImVec2(origin.x + x * scale, origin.y + y * scale); };
-			draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(2, 7, 15, 255));
+			draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(15, 2, 3, 255));
 			if (ImTextureData* background = GetCoverTexture(FindUiAsset("loading_background")))
 				draw->AddImage(background->GetTexRef(), point(0, 0), point(1920, 1080));
 			if (s_loading_carousel)
@@ -2420,30 +2449,30 @@ namespace PS4GameMenu
 			{
 				const float spread = static_cast<float>(glow) * 5.0f;
 				draw->AddRectFilled(point(bx - spread, by - spread), point(bx + bw + spread, by + bh + spread),
-					IM_COL32(0, 126, 255, 12 + (4 - glow) * 7), (7.0f + spread) * scale);
+					IM_COL32(255, 0, 4, 12 + (4 - glow) * 7), (7.0f + spread) * scale);
 			}
-			draw->AddRectFilled(point(bx, by), point(bx + bw, by + bh), IM_COL32(5, 18, 35, 245), 7.0f * scale);
-			draw->AddRect(point(bx, by), point(bx + bw, by + bh), IM_COL32(49, 94, 143, 235), 7.0f * scale,
+			draw->AddRectFilled(point(bx, by), point(bx + bw, by + bh), IM_COL32(35, 5, 7, 245), 7.0f * scale);
+			draw->AddRect(point(bx, by), point(bx + bw, by + bh), IM_COL32(143, 49, 51, 235), 7.0f * scale,
 				1.0f * scale, 0);
 			if (fill_width > 0.0f)
 			{
 				draw->AddRectFilledMultiColor(point(bx + 2, by + 2), point(bx + 2 + fill_width, by + bh - 2),
-					IM_COL32(0, 88, 255, 255), IM_COL32(0, 220, 255, 255),
-					IM_COL32(0, 178, 255, 255), IM_COL32(34, 126, 255, 255));
+					IM_COL32(255, 0, 30, 255), IM_COL32(255, 62, 0, 255),
+					IM_COL32(255, 33, 0, 255), IM_COL32(255, 34, 49, 255));
 				if (fill_width > 8.0f)
 					draw->AddRectFilled(point(bx + 4, by + 3), point(bx + fill_width - 2, by + 6),
-						IM_COL32(220, 250, 255, 125), 1.5f * scale);
+						IM_COL32(255, 235, 229, 125), 1.5f * scale);
 			}
 			char percentage[16];
 			std::snprintf(percentage, sizeof(percentage), "%u%%", std::min(s_loading_progress, 100u));
 			const float percent_width = font->CalcTextSizeA(17.0f * scale, FLT_MAX, 0.0f, percentage).x / scale;
 			draw->AddText(font, 17.0f * scale, point(960.0f - percent_width * 0.5f, by + 29),
-				IM_COL32(190, 218, 241, 255), percentage);
+				IM_COL32(241, 204, 203, 255), percentage);
 			if (!s_loading_status.empty())
 			{
 				const float status_width = font->CalcTextSizeA(18.0f * scale, FLT_MAX, 0.0f, s_loading_status.c_str()).x / scale;
 				draw->AddText(font, 18.0f * scale, point(960.0f - status_width * 0.5f, by + 62),
-					IM_COL32(213, 232, 249, 255), s_loading_status.c_str());
+					IM_COL32(249, 222, 222, 255), s_loading_status.c_str());
 			}
 			return true;
 		}
@@ -2467,15 +2496,15 @@ namespace PS4GameMenu
 					draw->AddImage(texture->GetTexRef(), point(x, y), point(x + w, y + h));
 			};
 			const ImU32 white = IM_COL32(239, 246, 253, 255);
-			const ImU32 muted = IM_COL32(145, 171, 193, 255);
-			const ImU32 accent = IM_COL32(45, 153, 255, 255);
-			const ImU32 panel = IM_COL32(7, 24, 40, 218);
-			draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(0, 5, 14, 158));
+			const ImU32 muted = IM_COL32(193, 158, 157, 255);
+			const ImU32 accent = IM_COL32(255, 45, 45, 255);
+			const ImU32 panel = IM_COL32(40, 7, 7, 218);
+			draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(14, 0, 2, 158));
 			draw->AddRectFilled(point(64, 38), point(1856, 1042), panel, 24.0f * scale);
-			draw->AddRect(point(64, 38), point(1856, 1042), IM_COL32(36, 127, 204, 235), 24.0f * scale,
+			draw->AddRect(point(64, 38), point(1856, 1042), IM_COL32(204, 39, 36, 235), 24.0f * scale,
 				2.0f * scale, 0);
-			draw->AddRectFilled(point(64, 38), point(1856, 170), IM_COL32(4, 19, 34, 205), 24.0f * scale);
-			draw->AddLine(point(64, 170), point(1856, 170), IM_COL32(38, 103, 157, 150), 1.0f * scale);
+			draw->AddRectFilled(point(64, 38), point(1856, 170), IM_COL32(34, 4, 4, 205), 24.0f * scale);
+			draw->AddLine(point(64, 170), point(1856, 170), IM_COL32(157, 41, 38, 150), 1.0f * scale);
 			image("status_controle", 126, 82, 40, 34);
 			draw->AddText(font, 34.0f * scale, point(196, 82), white, "Menú del emulador");
 			draw->AddText(font, 18.0f * scale, point(138, 177), muted, "JUEGO EN PAUSA");
@@ -2492,7 +2521,7 @@ namespace PS4GameMenu
 				}
 				if (title != s_in_game_title)
 					title += "...";
-				draw->AddText(font, 24.0f * scale, point(1800.0f - width(title), 92), IM_COL32(190, 214, 236, 255), title.c_str());
+				draw->AddText(font, 24.0f * scale, point(1800.0f - width(title), 92), IM_COL32(236, 202, 202, 255), title.c_str());
 			}
 			char resolution[96];
 			std::snprintf(resolution, sizeof(resolution), "Resolución interna:  < %ux >%s", upscale,
@@ -2541,10 +2570,10 @@ namespace PS4GameMenu
 			labels[InGameRowExit] = "Salir de PS4SX2";
 			descriptions[InGameRowExit] = "Cierra el juego y sale de la aplicación";
 			const auto draw_option_icon = [&](unsigned row, float cx, float cy, bool selected) {
-				const ImU32 icon_bg = selected ? IM_COL32(34, 127, 214, 255) : IM_COL32(16, 55, 86, 255);
-				const ImU32 icon_line = selected ? IM_COL32(231, 247, 255, 255) : IM_COL32(155, 204, 235, 255);
+				const ImU32 icon_bg = selected ? IM_COL32(214, 34, 34, 255) : IM_COL32(86, 18, 16, 255);
+				const ImU32 icon_line = selected ? IM_COL32(231, 247, 255, 255) : IM_COL32(235, 179, 175, 255);
 				draw->AddCircleFilled(point(cx, cy), 25.0f * scale, icon_bg, 32);
-				draw->AddCircle(point(cx, cy), 25.0f * scale, selected ? accent : IM_COL32(49, 111, 155, 255), 32, 1.5f * scale);
+				draw->AddCircle(point(cx, cy), 25.0f * scale, selected ? accent : IM_COL32(155, 54, 49, 255), 32, 1.5f * scale);
 				if (row == InGameRowResume)
 				{
 					draw->AddTriangleFilled(point(cx - 7, cy - 11), point(cx - 7, cy + 11), point(cx + 13, cy), icon_line);
@@ -2609,7 +2638,7 @@ namespace PS4GameMenu
 				const float y = 204.0f + row * 70.0f;
 				const bool selected = selected_row == row;
 				draw->AddRectFilled(point(112, y), point(1808, y + 66),
-					selected ? IM_COL32(20, 77, 125, 255) : IM_COL32(11, 33, 52, 255), 10.0f * scale);
+					selected ? IM_COL32(125, 22, 20, 255) : IM_COL32(52, 12, 11, 255), 10.0f * scale);
 				if (selected)
 					draw->AddRect(point(112, y), point(1808, y + 66), accent, 10.0f * scale, 2.0f * scale, 0);
 				draw_option_icon(row, 168, y + 33, selected);
@@ -2675,26 +2704,26 @@ namespace PS4GameMenu
 			return value;
 		};
 		const ImU32 white = IM_COL32(239, 246, 253, 255);
-		const ImU32 muted = IM_COL32(145, 171, 193, 255);
-		const ImU32 faint = IM_COL32(82, 117, 145, 255);
-		const ImU32 accent = IM_COL32(45, 153, 255, 255);
-		const ImU32 card_bg = IM_COL32(12, 33, 52, 255);
-		const ImU32 art_a[] = {IM_COL32(29, 76, 116, 255), IM_COL32(92, 49, 58, 255),
-			IM_COL32(104, 58, 35, 255), IM_COL32(38, 91, 87, 255), IM_COL32(72, 58, 120, 255)};
-		const ImU32 art_b[] = {IM_COL32(8, 25, 46, 255), IM_COL32(23, 37, 63, 255),
-			IM_COL32(33, 24, 47, 255), IM_COL32(14, 42, 46, 255), IM_COL32(25, 25, 67, 255)};
-		draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(3, 13, 25, 255));
+		const ImU32 muted = IM_COL32(193, 158, 157, 255);
+		const ImU32 faint = IM_COL32(145, 84, 82, 255);
+		const ImU32 accent = IM_COL32(255, 45, 45, 255);
+		const ImU32 card_bg = IM_COL32(52, 12, 12, 255);
+		const ImU32 art_a[] = {IM_COL32(116, 31, 29, 255), IM_COL32(92, 49, 58, 255),
+			IM_COL32(104, 58, 35, 255), IM_COL32(91, 59, 38, 255), IM_COL32(120, 58, 90, 255)};
+		const ImU32 art_b[] = {IM_COL32(46, 8, 10, 255), IM_COL32(63, 23, 28, 255),
+			IM_COL32(47, 24, 39, 255), IM_COL32(46, 22, 14, 255), IM_COL32(67, 25, 40, 255)};
+		draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(25, 3, 4, 255));
 		// Layered navy background and restrained diagonal lighting give the menu
 		// depth without adding a texture or a frame-time allocation.
-		draw->AddRectFilledMultiColor(point(0, 0), point(1920, 1080), IM_COL32(9, 31, 55, 255),
-			IM_COL32(2, 14, 29, 255), IM_COL32(4, 18, 34, 255), IM_COL32(1, 10, 21, 255));
+		draw->AddRectFilledMultiColor(point(0, 0), point(1920, 1080), IM_COL32(55, 9, 10, 255),
+			IM_COL32(29, 2, 3, 255), IM_COL32(34, 4, 5, 255), IM_COL32(21, 1, 2, 255));
 		for (int i = -4; i < 9; ++i)
-			draw->AddLine(point(266 + i * 108, 0), point(940 + i * 108, 1080), IM_COL32(22, 71, 119, 38), 1.0f * scale);
-		draw->AddCircle(point(1680, 130), 390.0f * scale, IM_COL32(22, 92, 151, 28), 72, 2.0f * scale);
-		draw->AddCircle(point(1680, 130), 310.0f * scale, IM_COL32(17, 79, 142, 24), 72, 2.0f * scale);
-		fill(0, 0, 286, 1080, IM_COL32(3, 15, 28, 244), 0);
-		fill(286, 0, 1634, 92, IM_COL32(4, 19, 34, 220), 0);
-		draw->AddLine(point(286, 92), point(1920, 92), IM_COL32(38, 103, 157, 110), 1.0f * scale);
+			draw->AddLine(point(266 + i * 108, 0), point(940 + i * 108, 1080), IM_COL32(119, 22, 23, 38), 1.0f * scale);
+		draw->AddCircle(point(1680, 130), 390.0f * scale, IM_COL32(151, 25, 22, 28), 72, 2.0f * scale);
+		draw->AddCircle(point(1680, 130), 310.0f * scale, IM_COL32(142, 17, 19, 24), 72, 2.0f * scale);
+		fill(0, 0, 286, 1080, IM_COL32(28, 3, 4, 244), 0);
+		fill(286, 0, 1634, 92, IM_COL32(34, 4, 4, 220), 0);
+		draw->AddLine(point(286, 92), point(1920, 92), IM_COL32(157, 41, 38, 110), 1.0f * scale);
 		image("menu_logo", 32, 0, 220, 73);
 		centered_text(142, 82, 11, muted, "PLAYSTATION 2 EMULATOR");
 		const size_t selected = std::min(s_selected, s_items.size() - 1);
@@ -2702,8 +2731,8 @@ namespace PS4GameMenu
 		text(348, 59, 28, white, fit(current.name, 28, 1430).c_str());
 		if (PS4Release::HasUpdate())
 		{
-			fill(1480, 22, 408, 50, IM_COL32(8, 54, 91, 235), 10);
-			draw->AddRect(point(1480, 22), point(1888, 72), IM_COL32(42, 163, 255, 225), 10 * scale,
+			fill(1480, 22, 408, 50, IM_COL32(91, 10, 8, 235), 10);
+			draw->AddRect(point(1480, 22), point(1888, 72), IM_COL32(255, 50, 42, 225), 10 * scale,
 				1.0f * scale, 0);
 			char update_text[96];
 			std::snprintf(update_text, sizeof(update_text), "Actualización disponible: %s", PS4Release::LatestVersion());
@@ -2720,8 +2749,8 @@ namespace PS4GameMenu
 			const bool active = i == active_view;
 			if (active)
 			{
-				fill(24, y, 228, 58, s_sidebar_focused ? IM_COL32(19, 91, 158, 255) : IM_COL32(13, 62, 109, 225), 10);
-				draw->AddRect(point(24, y), point(252, y + 58), s_sidebar_focused ? IM_COL32(47, 164, 255, 255) : IM_COL32(35, 116, 181, 210),
+				fill(24, y, 228, 58, s_sidebar_focused ? IM_COL32(158, 19, 19, 255) : IM_COL32(109, 13, 13, 225), 10);
+				draw->AddRect(point(24, y), point(252, y + 58), s_sidebar_focused ? IM_COL32(255, 54, 47, 255) : IM_COL32(181, 39, 35, 210),
 					10 * scale, s_sidebar_focused ? 2.0f * scale : 1.0f * scale, 0);
 			}
 			image(sidebar_icons[i], 43, y + 12, 34, 34);
@@ -2741,7 +2770,7 @@ namespace PS4GameMenu
 			if (ImTextureData* cover = GetCoverTexture(current.cover); detected && cover)
 			{
 				constexpr float x = 620, y = 230, w = 340, h = 480;
-				fill(x - 10, y - 10, w + 20, h + 20, IM_COL32(10, 37, 67, 210), 14);
+				fill(x - 10, y - 10, w + 20, h + 20, IM_COL32(67, 10, 12, 210), 14);
 				fill(x, y, w, h, card_bg, 9);
 				draw->AddRect(point(x - 3, y - 3), point(x + w + 3, y + h + 3), accent, 10 * scale, 3.0f * scale, 0);
 				const float fit_scale = std::min((w - 4) / cover->Width, (h - 4) / cover->Height);
@@ -2761,12 +2790,12 @@ namespace PS4GameMenu
 			const float y = grid_y + static_cast<float>(slot / GridColumns) * row_step;
 			const bool focused = index == selected;
 			fill(x - (focused ? 11 : 7), y - (focused ? 11 : 7), card_w + (focused ? 22 : 14),
-				card_h + (focused ? 24 : 14), focused ? IM_COL32(10, 37, 67, 210) : IM_COL32(5, 17, 30, 235), 14);
-			fill(x, y, card_w, card_h, focused ? IM_COL32(18, 53, 86, 255) : card_bg, 9);
+				card_h + (focused ? 24 : 14), focused ? IM_COL32(67, 10, 12, 210) : IM_COL32(30, 5, 6, 235), 14);
+			fill(x, y, card_w, card_h, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 9);
 			if (focused)
 			{
 				draw->AddRect(point(x - 3, y - 3), point(x + card_w + 3, y + card_h + 3), accent, 10 * scale, 3.0f * scale, 0);
-				draw->AddRect(point(x - 7, y - 7), point(x + card_w + 7, y + card_h + 7), IM_COL32(28, 128, 228, 105), 13 * scale, 2.0f * scale, 0);
+				draw->AddRect(point(x - 7, y - 7), point(x + card_w + 7, y + card_h + 7), IM_COL32(228, 28, 30, 105), 13 * scale, 2.0f * scale, 0);
 			}
 			// Cover slot: use the user's image from /data/PS4SX2/covers when it
 			// exists. The artwork fills the complete card and the selected title
@@ -2791,17 +2820,17 @@ namespace PS4GameMenu
 			else
 			{
 				draw->AddRectFilledMultiColor(point(x + 2, y + 2), point(x + card_w - 2, y + card_h - 2), art_a[index % 5], art_b[index % 5],
-					IM_COL32(4, 15, 28, 255), art_a[index % 5]);
+					IM_COL32(28, 4, 5, 255), art_a[index % 5]);
 				for (int stripe = 0; stripe < 4; ++stripe)
-					draw->AddLine(point(x + 2, y + 80 + stripe * 66), point(x + card_w - 2, y + 42 + stripe * 66), IM_COL32(139, 207, 255, 30), 2.0f * scale);
+					draw->AddLine(point(x + 2, y + 80 + stripe * 66), point(x + card_w - 2, y + 42 + stripe * 66), IM_COL32(255, 145, 139, 30), 2.0f * scale);
 				draw->AddCircleFilled(point(x + card_w * 0.5f, y + card_h * 0.5f), 46 * scale,
-					focused ? IM_COL32(56, 151, 224, 235) : IM_COL32(35, 98, 143, 225), 48);
+					focused ? IM_COL32(224, 62, 56, 235) : IM_COL32(143, 40, 35, 225), 48);
 				if (IsSettingPath(s_items[index].path))
 				{
 					const LauncherSetting& setting = LauncherSettings[SettingIndex(s_items[index].path)];
-					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(18, 53, 86, 255) : card_bg, 7);
+					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 7);
 					draw->AddText(font, 24 * scale, point(x + 22, y + 26), white, setting.name, nullptr, (card_w - 44) * scale);
-					fill(x + 20, y + 120, card_w - 40, 64, IM_COL32(45, 153, 255, focused ? 255 : 170), 12);
+					fill(x + 20, y + 120, card_w - 40, 64, IM_COL32(255, 45, 45, focused ? 255 : 170), 12);
 					centered_text(x + card_w * 0.5f, y + 162, 22, white, s_items[index].detail.c_str());
 					draw->AddText(font, 17 * scale, point(x + 22, y + 210), muted, setting.help, nullptr, (card_w - 44) * scale);
 					text(x + 22, y + card_h - 22, 16, faint, "X: cambiar");
@@ -2809,11 +2838,11 @@ namespace PS4GameMenu
 				else if (IsCheatPath(s_items[index].path) || s_items[index].path == CheatSearchPath)
 				{
 					const bool on = s_items[index].detail == "Activado";
-					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(18, 53, 86, 255) : card_bg, 7);
+					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 7);
 					draw->AddText(font, 23 * scale, point(x + 22, y + 26), white, s_items[index].name.c_str(), nullptr,
 						(card_w - 44) * scale);
 					fill(x + 20, y + 140, card_w - 40, 60, on ? IM_COL32(46, 170, 92, focused ? 255 : 190) :
-						IM_COL32(45, 153, 255, focused ? 255 : 150), 12);
+						IM_COL32(255, 45, 45, focused ? 255 : 150), 12);
 					centered_text(x + card_w * 0.5f, y + 180, 21, white, s_items[index].detail.c_str());
 					draw->AddText(font, 16 * scale, point(x + 22, y + 226), muted, s_items[index].help.c_str(), nullptr,
 						(card_w - 44) * scale);
@@ -2823,11 +2852,11 @@ namespace PS4GameMenu
 				else if (IsFolderCard(s_items[index].path))
 				{
 					const std::string& card_path = s_items[index].path;
-					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(18, 53, 86, 255) : card_bg, 7);
+					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 7);
 					draw->AddText(font, 24 * scale, point(x + 22, y + 26), white, s_items[index].name.c_str(), nullptr,
 						(card_w - 44) * scale);
 					fill(x + 20, y + 140, card_w - 40, 60, card_path == UseFolderPath ? IM_COL32(46, 170, 92, focused ? 255 : 190) :
-						IM_COL32(45, 153, 255, focused ? 255 : 170), 12);
+						IM_COL32(255, 45, 45, focused ? 255 : 170), 12);
 					centered_text(x + card_w * 0.5f, y + 180, 21, white, fit(s_items[index].detail, 21, card_w - 60).c_str());
 					draw->AddText(font, 16 * scale, point(x + 22, y + 226), muted, s_items[index].help.c_str(), nullptr,
 						(card_w - 44) * scale);
@@ -2842,14 +2871,14 @@ namespace PS4GameMenu
 			}
 			if (s_items[index].favorite)
 			{
-				draw->AddCircleFilled(point(x + card_w - 25, y + 25), 20 * scale, IM_COL32(3, 15, 28, 225), 32);
+				draw->AddCircleFilled(point(x + card_w - 25, y + 25), 20 * scale, IM_COL32(28, 3, 4, 225), 32);
 				image("menu_favoritos", x + card_w - 39, y + 11, 28, 28);
 			}
 		}
 		if (total_rows > VisibleRows)
 		{
 			constexpr float track_y = grid_y, track_h = card_h * 2.0f + (row_step - card_h);
-			fill(1815, track_y, 5, track_h, IM_COL32(30, 66, 94, 180), 3);
+			fill(1815, track_y, 5, track_h, IM_COL32(94, 32, 30, 180), 3);
 			const float thumb_h = std::max(96.0f, track_h * static_cast<float>(VisibleRows) / static_cast<float>(total_rows));
 			const float thumb_y = track_y + (track_h - thumb_h) * static_cast<float>(first_row) / static_cast<float>(max_first_row);
 			fill(1815, thumb_y, 5, thumb_h, accent, 3);
@@ -2903,16 +2932,16 @@ namespace PS4GameMenu
 		{
 			draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(0, 0, 0, 165));
 			fill(398, 282, 1124, 516, IM_COL32(0, 0, 0, 120), 20);
-			fill(438, 322, 1044, 436, IM_COL32(4, 17, 31, 252), 12);
-			draw->AddRect(point(438, 322), point(1482, 758), IM_COL32(35, 105, 161, 225), 12 * scale,
+			fill(438, 322, 1044, 436, IM_COL32(31, 4, 5, 252), 12);
+			draw->AddRect(point(438, 322), point(1482, 758), IM_COL32(161, 39, 35, 225), 12 * scale,
 				1.5f * scale, 0);
 			image("menu_logo", 790, 338, 340, 113);
 			centered_text(960, 480, 32, white, "¿Cerrar PS4SX2?");
 			centered_text(960, 520, 18, muted, "¿Seguro que quieres salir de la aplicación?");
 			const auto dialog_button = [&](float x, const char* label, bool active) {
-				fill(x, 580, 260, 72, active ? IM_COL32(18, 88, 153, 255) : IM_COL32(11, 34, 54, 255), 10);
+				fill(x, 580, 260, 72, active ? IM_COL32(153, 18, 18, 255) : IM_COL32(54, 12, 11, 255), 10);
 				draw->AddRect(point(x, 580), point(x + 260, 652),
-					active ? IM_COL32(48, 170, 255, 255) : IM_COL32(37, 80, 113, 190), 10 * scale,
+					active ? IM_COL32(255, 59, 48, 255) : IM_COL32(113, 40, 37, 190), 10 * scale,
 					active ? 2.0f * scale : 1.0f * scale, 0);
 				centered_text(x + 130, 626, 20, active ? white : muted, label);
 			};

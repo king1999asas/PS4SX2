@@ -275,24 +275,24 @@ namespace ImGuiManager
 		const ImU32 speed_color = !slow ? IM_COL32(113, 232, 153, 255) :
 			(speed < 85.0f ? IM_COL32(255, 120, 110, 255) : IM_COL32(255, 196, 77, 255));
 		const ImU32 colors[] = {
-			IM_COL32(88, 211, 255, 255),  // FPS: cyan
+			IM_COL32(255, 114, 88, 255),  // FPS: cyan
 			speed_color,                  // Speed: green, amber or red
 			IM_COL32(223, 232, 245, 255), // PS2 Hz: silver
 			IM_COL32(255, 209, 102, 255), // EE: amber
-			IM_COL32(189, 160, 255, 255), // GS: lilac
+			IM_COL32(255, 160, 215, 255), // GS: lilac
 			IM_COL32(255, 155, 190, 255), // VU1: pink
 			IM_COL32(255, 120, 110, 255), // brake: red
 		};
 		ImDrawList* draw = ImGui::GetBackgroundDrawList();
 		draw->AddRectFilled(ImVec2(x - padding, top),
-			ImVec2(x + row_width + padding, top + font_size + 20.0f * scale), IM_COL32(4, 13, 24, 200), 8.0f * scale);
+			ImVec2(x + row_width + padding, top + font_size + 20.0f * scale), IM_COL32(24, 4, 5, 200), 8.0f * scale);
 		for (unsigned i = 0; i < count; i++)
 		{
 			draw->AddText(font, font_size, ImVec2(x, top + 10.0f * scale), colors[i], fields[i]);
 			x += widths[i];
 			if (i + 1 < count)
 			{
-				draw->AddText(font, font_size, ImVec2(x, top + 10.0f * scale), IM_COL32(111, 137, 162, 255), separator);
+				draw->AddText(font, font_size, ImVec2(x, top + 10.0f * scale), IM_COL32(162, 124, 124, 255), separator);
 				x += separator_width;
 			}
 		}
