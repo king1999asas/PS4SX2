@@ -1134,7 +1134,7 @@ namespace PS4GameMenu
 			Item search{searching ? "Buscando trucos en internet..." : "Buscar trucos en internet", CheatSearchPath, {}, false};
 			search.detail = searching ? "Buscando..." : "X: buscar";
 			search.help = "Busca trucos y mejoras para " + game.serial + " / " + CrcText(game.crc) +
-			              " en las bases de datos públicas de PCSX2 y en gamehacking.org.";
+			              " en las bases de datos públicas de PCSX2 y en gamehacking.org. Los que actives valen con PCSX2 y con el emulador PPsuperIA2.";
 			items.push_back(std::move(search));
 			const std::vector<std::string> enabled = LoadEnabledCheats(game.serial);
 			for (size_t i = 0; i < entries.size(); ++i)
@@ -2297,9 +2297,19 @@ namespace PS4GameMenu
 						Present(selected, "Abriendo PPsuperIA2...", connected, false, false, false);
 						while (scePadReadState(pad, &data) == 0 && data.connected && (data.buttons & ORBIS_PAD_BUTTON_CROSS))
 							Threading::Sleep(16);
+						// (AI-assisted) The cheats and patches switched on in Trucos also work here: they go
+						// to the emulator as a Lua title config that writes them every frame.
+						std::vector<std::string> cheat_names, patch_names;
+						for (const std::string& key : LoadEnabledCheats(items[selected].serial))
+							(key[0] == 'C' ? cheat_names : patch_names).push_back(key.substr(2));
+						u32 cheat_groups = 0;
+						const std::string cheats_lua = items[selected].serial.empty() ? std::string() :
+							Patch::BuildMainEmulatorLua(items[selected].serial, items[selected].crc, cheat_names, patch_names, &cheat_groups);
 						std::string message;
-						if (PPEmu::Launch(path, items[selected].serial, items[selected].name, message))
+						if (PPEmu::Launch(path, items[selected].serial, items[selected].name, message, cheats_lua))
 						{
+							if (cheat_groups)
+								message += cheat_groups == 1 ? " Con 1 truco." : " Con " + std::to_string(cheat_groups) + " trucos.";
 							recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
 							recent.insert(recent.begin(), path);
 							if (recent.size() > 24)

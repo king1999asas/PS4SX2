@@ -158,6 +158,13 @@ namespace Patch
 	/// Returns the path to a new cheat/patch pnach for the specified serial and CRC.
 	extern std::string GetPnachFilename(const std::string_view serial, u32 crc, bool cheats);
 
+	// (AI-assisted) PPsuperIA2: a Lua config for the main (PS2 Classics) emulator that applies the
+	// named cheat groups (`cheats`) and patch groups (`patches`) of this game every frame, with the
+	// same code types PCSX2 runs (byte/short/word/double and CodeBreaker "extended" codes, EE only).
+	// Empty when none of the names is found. `groups` receives the number of groups written.
+	extern std::string BuildMainEmulatorLua(const std::string_view serial, u32 crc,
+		const std::vector<std::string>& cheats, const std::vector<std::string>& patches, u32* groups);
+
 	/// Reloads cheats/patches. If verbose is set, the number of patches loaded will be shown in the OSD.
 	extern void ReloadPatches(const std::string& serial, u32 crc, bool reload_files, bool reload_enabled_list, bool verbose, bool verbose_if_changed);
 

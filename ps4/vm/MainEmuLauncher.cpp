@@ -37,6 +37,8 @@ namespace PPEmu
 	{
 		constexpr const char* LauncherDirectory = "/data/PPsuperIA2/emulador";
 		constexpr const char* GameFile = "/data/PPsuperIA2/emulador/juego.txt";
+		// (AI-assisted) Lua title configs with the enabled cheats (SERIAL_config.lua).
+		constexpr const char* CheatsDirectory = "/data/PPsuperIA2/emulador/trucos";
 		constexpr const char* UserConfigDirectory = "/data/PPsuperIA2/ajustes-emulador";
 		constexpr const char* TitleIdFile = "/data/PPsuperIA2/emulador-titleid.txt";
 		constexpr const char* DefaultTitleId = "SLUS99999";
@@ -186,13 +188,31 @@ namespace PPEmu
 		return BundledEboot;
 	}
 
-	bool Launch(const std::string& image_path, const std::string& serial, const std::string& name, std::string& message)
+	bool Launch(const std::string& image_path, const std::string& serial, const std::string& name, std::string& message,
+		const std::string& cheats_lua)
 	{
 		mkdir(LauncherDirectory, 0777);
 		std::string text = "# Escrito por PPsuperIA2: " + name + "\n";
 		text += "--image-disc1=\"" + image_path + "\"\n";
 		if (!serial.empty())
 			text += "--ps2-title-id=" + serial + "\n";
+		// (AI-assisted) Cheats: the emulator loads <path-patches>/<title id>_config.lua, as the
+		// PS2 Classics do from /app0/patches. Only pointed there when this game has cheats on.
+		bool cheats = false;
+		if (!serial.empty())
+		{
+			mkdir(CheatsDirectory, 0777);
+			const std::string lua_path = std::string(CheatsDirectory) + "/" + serial + "_config.lua";
+			if (cheats_lua.empty())
+				unlink(lua_path.c_str());
+			else if (WriteText(lua_path.c_str(), cheats_lua))
+			{
+				text += std::string("--path-patches=\"") + CheatsDirectory + "\"\n";
+				cheats = true;
+			}
+			else
+				ProbeLog("Main emulator: could not write %s\n", lua_path.c_str());
+		}
 		text += std::string("--ps2-lang=") + LanguageName() + "\n";
 		// The emulator's own log only when asked for (/data/PPsuperIA2/vm-emulador-log):
 		// writing it while a game streams from disc can cause hitches.
@@ -215,8 +235,8 @@ namespace PPEmu
 		{
 			// Combined package: main() execs the emulator once the launcher has closed.
 			s_exec_requested = true;
-			ProbeLog("Main emulator: %s serial=%s config=%s user=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
-				known ? "yes" : "no", user.empty() ? "no" : "yes", BundledEboot);
+			ProbeLog("Main emulator: %s serial=%s config=%s user=%s cheats=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
+				known ? "yes" : "no", user.empty() ? "no" : "yes", cheats ? "yes" : "no", BundledEboot);
 			message = "Abriendo " + name + " con PPsuperIA2...";
 			return true;
 		}
