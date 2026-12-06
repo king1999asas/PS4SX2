@@ -216,7 +216,7 @@ def draw_top_details(img, sink, boot, t):
                              fill=col + (int(255 * max(standby * (1 - boot), boot)),), width=int(S * 2.5))
     return led
 
-def frame(n):
+def frame(n, out_size=None):
     t = n / FPS
     img = BACKGROUND.copy()
     fade_in = ease_out(seg(t, 0.0, 0.8))
@@ -430,7 +430,7 @@ def frame(n):
             img = add(img, bl2)
             img = add(img, glow(bl2, 6, 1.5))
 
-    out = img.convert('RGB').resize((W, H), Image.LANCZOS)
+    out = img.convert('RGB').resize(out_size or (W, H), Image.LANCZOS)
     kf = fade_in * (1 - ease_in(seg(t, 7.35, 8.0)))
     if kf < 0.999:
         out = Image.fromarray((np.asarray(out).astype(np.float32) * kf).astype(np.uint8), 'RGB')
