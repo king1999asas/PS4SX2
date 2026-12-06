@@ -3,8 +3,11 @@
 ps4/vm/MainEmuLauncher.cpp, MenuLua), which cut these regions out of the atlas:
 
   panel      (0, 0)     1100 x 760   frame, header, the five rows and the footer
-  highlight  (0, 770)   1020 x 96    selected row
-  values     (col * 270, 880 + row * 60)  260 x 56, in VALUES order
+  selected   (0, 770 + i * 100)  1020 x 96   row i (0-4) of the panel, highlighted
+  values     (col * 270, 1280 + row * 60)  260 x 56, in VALUES order, on the panel colour
+  values     (col * 270, 1400 + row * 60)  the same on the highlighted row
+
+Everything is opaque: the emulator may draw sprites without alpha blending.
 
 python3 make_atlas.py <Gontserrat-Regular.ttf> <out.png>
 """
@@ -14,14 +17,14 @@ from PIL import Image, ImageDraw, ImageFont
 FONT = sys.argv[1] if len(sys.argv) > 1 else 'Gontserrat-Regular.ttf'
 OUT = sys.argv[2] if len(sys.argv) > 2 else 'menu_juego.png'
 S = 2  # drawn at 2x, then reduced for smooth edges
-W, H = 1100, 1000
+W, H = 1100, 1520
 
 ROWS = [
     ('Continuar', 'Vuelve al juego (también con Círculo o L3 + R3)'),
     ('Formato de imagen', 'Pantalla completa 16:9 o la imagen original 4:3'),
     ('Velocidad', 'Rápida y Máxima aceleran el juego, por ejemplo en escenas lentas'),
     ('Trucos', 'Activa o pausa los trucos que elegiste en la biblioteca'),
-    ('Volver a la biblioteca', 'Botón PS, cierra la aplicación y ábrela otra vez'),
+    ('Salir del juego', 'Cierra PPsuperIA2: ábrelo otra vez para volver a la biblioteca'),
 ]
 VALUES = ['16:9', '4:3', 'Normal', 'Rápida', 'Máxima', 'Activados', 'En pausa', 'Sin trucos']
 
@@ -69,7 +72,8 @@ def dpad(cx, cy, vertical, color):
 
 
 # ---- panel -------------------------------------------------------------------------------
-rr((0, 0, 1100, 760), 26, fill=(16, 3, 6, 238), outline=(255, 45, 58, 230), width=3 * S)
+PANEL = (16, 3, 6, 255)
+rr((0, 0, 1100, 760), 26, fill=PANEL, outline=(255, 45, 58, 255), width=3 * S)
 rr((3, 3, 1097, 118), 24, fill=(44, 7, 12, 255))
 d.rectangle([3 * S, 90 * S, 1097 * S, 118 * S], fill=(44, 7, 12, 255))
 d.line([0, 118 * S, 1100 * S, 118 * S], fill=(255, 45, 58, 150), width=2 * S)
@@ -111,20 +115,33 @@ glyph_cross(x + 15, 692, (127, 181, 255)); text(x + 40, 692, 'Aceptar', 19, WHIT
 glyph_circle(x + 15, 692, (255, 123, 138)); text(x + 40, 692, 'Volver al juego', 19, WHITE, 'lm')
 text(50, 734, 'El juego sigue en marcha mientras ves este menú: si hace falta, páusalo antes.', 16, MUTED, 'lm')
 
-# ---- highlight -----------------------------------------------------------------------------
-rr((0, 770, 1020, 866), 16, fill=(255, 45, 58, 60), outline=(255, 45, 58, 255), width=3 * S)
+# ---- selected rows: the panel's row with the highlight on it (opaque) -----------------------
+HIGHLIGHT = (255, 45, 58, 60)
+for i in range(len(ROWS)):
+    y = 136 + i * 104
+    strip = img.crop((40 * S, y * S, 1060 * S, (y + 96) * S))
+    over = Image.new('RGBA', strip.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(over)
+    od.rounded_rectangle([0, 0, strip.size[0] - 1, strip.size[1] - 1], 16 * S, fill=HIGHLIGHT, outline=(255, 45, 58, 255), width=3 * S)
+    strip = Image.alpha_composite(strip, over)
+    img.paste(strip, (0, (770 + i * 100) * S))
 
-# ---- values -------------------------------------------------------------------------------
-for n, value in enumerate(VALUES):
-    col, row = n % 4, n // 4
-    x0, y0 = col * 270, 880 + row * 60
-    grey = value == 'Sin trucos'
-    rr((x0, y0, x0 + 260, y0 + 56), 28, fill=(90, 70, 72, 255) if grey else (255, 45, 58, 255))
-    if not grey:
-        d.polygon([((x0 + 18) * S, (y0 + 28) * S), ((x0 + 30) * S, (y0 + 19) * S), ((x0 + 30) * S, (y0 + 37) * S)], fill=WHITE)
-        d.polygon([((x0 + 242) * S, (y0 + 28) * S), ((x0 + 230) * S, (y0 + 19) * S), ((x0 + 230) * S, (y0 + 37) * S)], fill=WHITE)
-    text(x0 + 130, y0 + 28, value, 23, WHITE, 'mm')
+# ---- values, on the panel colour and on the highlighted row ---------------------------------
+on_highlight = Image.alpha_composite(Image.new('RGBA', (1, 1), PANEL), Image.new('RGBA', (1, 1), HIGHLIGHT)).getpixel((0, 0))
+for base, background in ((1280, PANEL), (1400, on_highlight)):
+    for n, value in enumerate(VALUES):
+        col, row = n % 4, n // 4
+        x0, y0 = col * 270, base + row * 60
+        d.rectangle([x0 * S, y0 * S, (x0 + 260) * S - 1, (y0 + 56) * S - 1], fill=background)
+        grey = value == 'Sin trucos'
+        rr((x0, y0, x0 + 260, y0 + 56), 28, fill=(90, 70, 72, 255) if grey else (255, 45, 58, 255))
+        if not grey:
+            d.polygon([((x0 + 18) * S, (y0 + 28) * S), ((x0 + 30) * S, (y0 + 19) * S), ((x0 + 30) * S, (y0 + 37) * S)], fill=WHITE)
+            d.polygon([((x0 + 242) * S, (y0 + 28) * S), ((x0 + 230) * S, (y0 + 19) * S), ((x0 + 230) * S, (y0 + 37) * S)], fill=WHITE)
+        text(x0 + 130, y0 + 28, value, 23, WHITE, 'mm')
 
 img = img.resize((W, H), Image.LANCZOS)
+# Opaque everywhere (the panel's corners take the panel colour).
+img = Image.alpha_composite(Image.new('RGBA', img.size, PANEL), img)
 img.save(OUT, optimize=True)
 print('wrote', OUT, img.size)

@@ -28,7 +28,8 @@ JUGAR
 DURANTE EL JUEGO (emulador PPsuperIA2)
 - L3 + R3 abre el menú del juego: formato de imagen 16:9 o 4:3, velocidad (normal,
   rápida o máxima) y trucos. El juego sigue en marcha mientras lo ves.
-- Para volver a la biblioteca: botón PS > cierra la aplicación > ábrela otra vez.
+- "Salir del juego" en ese menú cierra PPsuperIA2; ábrelo otra vez para volver a la
+  biblioteca (o botón PS > cerrar la aplicación).
 
 TRUCOS
 - En la Biblioteca, sobre el juego, pulsa OPTIONS > Trucos. Los que actives valen

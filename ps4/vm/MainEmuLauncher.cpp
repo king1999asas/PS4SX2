@@ -305,13 +305,14 @@ end
 )LUA";
 		// Part 2 (after "local groups = {...}"): the in-game menu (L3 + R3), drawn with sprites cut
 		// from /app0/resources/ui/menu_juego.png (tools/ingame-menu/make_atlas.py has its layout).
+		// Sprite 0 carries the game picture once the menu has been opened (see show_game).
 		constexpr const char* LuaMenu = R"LUA(local B_UP, B_DOWN, B_LEFT, B_RIGHT = 0x0010, 0x0040, 0x0080, 0x0020
 local B_CROSS, B_CIRCLE, B_L3R3 = 0x4000, 0x2000, 0x0006
 local M = {open = false, sel = 1, prev = 0, aspect = 1, speed = 1, cheats = #groups > 0, dirty = true}
 local spr, tex = {}, nil
 local sprites_ok = pcall(function()
 	tex = getTextureObject(1)
-	for i = 1, 5 do spr[i] = getSpriteObject(i) end
+	for i = 0, 5 do spr[i] = getSpriteObject(i) end
 end)
 -- The emulator aborts (File not found) when a texture is missing, and a relative name is taken
 -- from --path-postproc or the working folder: load only an absolute path that opens.
@@ -334,6 +335,22 @@ local function place(s, u, v, w, h, x, y)
 	s.SetSizeXY(w, h)
 	s.Enable()
 end
+-- Once a sprite has been enabled the emulator stops drawing the game by itself and draws only
+-- the enabled sprites, for good: from the first opening on, sprite 0 shows the game (texture 0,
+-- the PS2 picture, whose UV the emulator fills in) at 16:9 or at its own 4:3 width (1552).
+local game_shown = false
+local function show_game()
+	local w = M.aspect == 1 and 1920 or 1552
+	local s = spr[0]
+	s.BindTexture(0)
+	s.BindFragmentShader(0)
+	s.SetPosUV(0, 0)
+	s.SetSizeUV(640, 448)
+	s.SetPosXY((1920 - w) // 2, 0)
+	s.SetSizeXY(w, 1080)
+	s.Enable()
+	game_shown = true
+end
 local function value_index(row)
 	if row == 2 then return M.aspect == 1 and 0 or 1 end
 	if row == 3 then return M.speed + 1 end
@@ -342,15 +359,19 @@ local function value_index(row)
 end
 local function draw()
 	if not sprites_ok or not texture_ok then return end
+	if M.open or game_shown then show_game() end
 	if not M.open then
 		for i = 1, 5 do spr[i].Disable() end
 		return
 	end
+	-- Atlas (tools/ingame-menu/make_atlas.py): panel, the highlighted rows and the value pills,
+	-- all opaque because the emulator may draw sprites without alpha blending.
 	place(spr[1], 0, 0, 1100, 760, PX, PY)
-	place(spr[2], 0, 770, 1020, 96, PX + 40, PY + 136 + (M.sel - 1) * 104)
+	place(spr[2], 0, 770 + (M.sel - 1) * 100, 1020, 96, PX + 40, PY + 136 + (M.sel - 1) * 104)
 	for row = 2, 4 do
 		local n = value_index(row)
-		place(spr[row + 1], (n % 4) * 270, 880 + (n // 4) * 60, 260, 56, PX + 780, PY + 156 + (row - 1) * 104)
+		local base = row == M.sel and 1400 or 1280
+		place(spr[row + 1], (n % 4) * 270, base + (n // 4) * 60, 260, 56, PX + 780, PY + 156 + (row - 1) * 104)
 	end
 end
 local function change(row, dir)
@@ -379,7 +400,11 @@ local function input()
 	elseif (pressed & B_LEFT) ~= 0 then change(M.sel, -1)
 	elseif (pressed & B_RIGHT) ~= 0 then change(M.sel, 1)
 	elseif (pressed & B_CROSS) ~= 0 then
-		if M.sel == 1 then M.open = false else change(M.sel, 1) end
+		if M.sel == 1 then M.open = false
+		elseif M.sel == 5 then
+			-- "Salir del juego": the emulator cannot go back to PPsuperIA2's library by itself.
+			if os and os.exit then os.exit(0) end
+		else change(M.sel, 1) end
 	elseif (pressed & B_CIRCLE) ~= 0 then M.open = false end
 	M.dirty = true
 end
