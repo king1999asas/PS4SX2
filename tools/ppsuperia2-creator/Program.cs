@@ -315,7 +315,7 @@ namespace CrearPPsuperIA2
 		{
 			readonly string m_host;
 			readonly TcpClient m_client;
-			readonly StreamReader m_reader;
+			readonly System.IO.StreamReader m_reader;
 			readonly StreamWriter m_writer;
 
 			public Ftp(string host, int port)
@@ -333,7 +333,7 @@ namespace CrearPPsuperIA2
 				}
 				var stream = m_client.GetStream();
 				stream.ReadTimeout = 60000;
-				m_reader = new StreamReader(stream, Encoding.ASCII);
+				m_reader = new System.IO.StreamReader(stream, Encoding.ASCII);
 				m_writer = new StreamWriter(stream, Encoding.ASCII) { NewLine = "\r\n", AutoFlush = true };
 				Reply();
 				Command("USER anonymous");
@@ -395,7 +395,7 @@ namespace CrearPPsuperIA2
 				using var data = Passive();
 				m_writer.WriteLine("LIST");
 				Reply();
-				string text = new StreamReader(data.GetStream()).ReadToEnd();
+				string text = new System.IO.StreamReader(data.GetStream()).ReadToEnd();
 				data.Close();
 				Reply();
 				return text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0 && (l[0] == 'd') == dirs && (l[0] == '-' || l[0] == 'd'))
