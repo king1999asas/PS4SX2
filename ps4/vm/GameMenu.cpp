@@ -250,7 +250,11 @@ namespace PS4GameMenu
 			}
 			// (AI-assisted) Reuse the package background at runtime so the PS4 tile
 			// and emulator loading screen always show the exact same artwork.
-			s_ui_images.push_back({"loading_background", LoadImageFile("/app0/sce_sys/pic1.png", "loading background")});
+			// PPsuperIA2 loading background (red, with the name); pic1 if it is missing.
+			auto loading_background = LoadImageFile(std::string(UiAssetsDirectory) + "/loading_fondo.png", "loading background");
+			if (!loading_background)
+				loading_background = LoadImageFile("/app0/sce_sys/pic1.png", "loading background");
+			s_ui_images.push_back({"loading_background", loading_background});
 			ProbeLog("Game menu: loaded %zu UI button assets\n", s_ui_images.size());
 		}
 
@@ -438,7 +442,7 @@ namespace PS4GameMenu
 					}
 				}
 				card("Disco interno", std::string(FolderPrefix) + "/data", "Abrir", "/data");
-				card("Carpeta de PS4SX2", std::string(FolderPrefix) + Directory, "Abrir", Directory);
+				card("Carpeta interna", std::string(FolderPrefix) + Directory, "Abrir", Directory);
 				return items;
 			}
 			const size_t games = CountGames(folder);
@@ -557,12 +561,12 @@ namespace PS4GameMenu
 				{"No", "Sí"}, 2},
 			{"Filtro de efectos", "Básico: chispas pequeñas. Intenso: también brillos aditivos y posibles reflejos transparentes. Puede ocultar luces, cristales o elementos del menú.",
 				{"No", "Partículas (básico)", "Partículas, brillos y reflejos"}, 3},
-			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PS4SX2.",
+			{"Prioridad de hilos", "Alta evita que el sistema frene al emulador. Se aplica al volver a abrir PPsuperIA2.",
 				{"Alta", "Normal"}, 2},
 			{"Diagnóstico completo", "Para pruebas: logs completos con perfiles y copia al USB (20 partidas). Añade carga. Con No: un log pequeño de las 10 últimas.",
 				{"No", "Sí"}, 2},
-			{"Emulador de PS2", "Primal (Sony) abre las ISO de PS2 con el emulador de Sony, a través del PKG \"Lanzador PS2 (Primal)\" instalado aparte. Los juegos de PS1 siguen en PS4SX2.",
-				{"PS4SX2", "Primal (Sony)"}, 2},
+			{"Emulador de PS2", "PPsuperIA2: el emulador principal, más rápido en muchos juegos (solo ISO). PCSX2: el emulador interno, para BIN y CHD o si un juego falla. Los juegos de PS1 siempre usan PCSX2.",
+				{"PCSX2", "PPsuperIA2"}, 2},
 		};
 		bool IsGlobalSetting(size_t id) { return id >= FirstGlobalSetting; }
 		// Presets control EE timing and renderer scheduling. The effects filter,
@@ -1048,7 +1052,7 @@ namespace PS4GameMenu
 				"gametitle=DreamWorks Bee Movie Game (PAL) [SLES-55016] (9D6AA1B8)\n"
 				"\n"
 				"[Rendimiento: sin sombras proyectadas]\n"
-				"author=PS4SX2 (experimental)\n"
+				"author=PPsuperIA2 (experimental)\n"
 				"description=Desactiva las proyecciones sobre el suelo y las paredes (probablemente las sombras de personajes y coches). Libera CPU en zonas abiertas con trafico.\n"
 				"// 0x203140 projects each nearby object onto the scenery (transforms and clips the\n"
 				"// surrounding triangles, then draws the result). It allocates and frees its own\n"
@@ -1063,9 +1067,9 @@ namespace PS4GameMenu
 				"gametitle=DreamWorks Bee Movie Game (PAL) [SLES-55016] (9D6AA1B8)\n"
 				"\n"
 				"[Sonido: sin motores de coches]\n"
-				"author=PS4SX2\n"
+				"author=PPsuperIA2\n"
 				"description=Silencia los motores (trafico, tu coche, moto y carreras), derrapes y bocinas, que se oian en las cinematicas y tapaban todo. Golpes, musica y voces siguen igual. Se aplica al iniciar el juego.\n"
-				"// No patch lines: PS4SX2 lowers those sounds to the game's own -96 dB silence and\n"
+				"// No patch lines: PPsuperIA2 lowers those sounds to the game's own -96 dB silence and\n"
 				"// blanks the recorded engine, drift, scooter and horn sounds as the disc is read.\n",
 				"bundled-bee-carmute-v1"},
 		};
@@ -1220,7 +1224,7 @@ namespace PS4GameMenu
 					const std::string path = std::string(directory) + "/" + CheatFileStem(m_game) + "_internet.pnach";
 					if (FILE* file = std::fopen(path.c_str(), "wb"))
 					{
-						std::fprintf(file, "// Descargado automáticamente por PS4SX2 de:\n// %s\n\n", url.c_str());
+						std::fprintf(file, "// Descargado automáticamente por PPsuperIA2 de:\n// %s\n\n", url.c_str());
 						std::fwrite(text.data(), 1, text.size(), file);
 						std::fclose(file);
 						ProbeLog("Cheats: saved %s (%zu bytes) from %s\n", path.c_str(), text.size(), url.c_str());
@@ -1278,7 +1282,7 @@ namespace PS4GameMenu
 				FILE* file = std::fopen(path.c_str(), "wb");
 				if (!file)
 					return false;
-				std::fprintf(file, "// Descargado automáticamente por PS4SX2 de gamehacking.org (juego %u).\n"
+				std::fprintf(file, "// Descargado automáticamente por PPsuperIA2 de gamehacking.org (juego %u).\n"
 				                   "// Solo códigos completos; se quitaron %u mal convertidos o códigos maestros.\n",
 					entry->game_id, clean.dropped);
 				std::fwrite(clean.pnach.data(), 1, clean.pnach.size(), file);
@@ -2242,7 +2246,7 @@ namespace PS4GameMenu
 						continue;
 					}
 					status = std::string(LauncherSettings[id].name) + ": " + LauncherSettings[id].values[value] +
-					         (id == FirstGlobalSetting ? ". Se aplica al volver a abrir PS4SX2." :
+					         (id == FirstGlobalSetting ? ". Se aplica al volver a abrir PPsuperIA2." :
 					          IsGlobalSetting(id) ? ". Se aplica al iniciar el próximo juego (todos los juegos)." :
 					          game.name.empty() ? ". Se aplica al iniciar el próximo juego." :
 					                              ". Guardado para " + game.name + ".");
@@ -2292,10 +2296,10 @@ namespace PS4GameMenu
 					std::transform(extension.begin(), extension.end(), extension.begin(),
 						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 					if (extension != ".iso")
-						status = "Primal solo abre imágenes ISO. Para este juego pon Ajustes > Emulador de PS2: PS4SX2.";
+						status = "El emulador PPsuperIA2 solo abre imágenes ISO. Para este juego pon Ajustes > Emulador de PS2: PCSX2.";
 					else
 					{
-						Present(selected, "Abriendo Primal...", connected, false, false, false);
+						Present(selected, "Abriendo PPsuperIA2...", connected, false, false, false);
 						while (scePadReadState(pad, &data) == 0 && data.connected && (data.buttons & ORBIS_PAD_BUTTON_CROSS))
 							Threading::Sleep(16);
 						std::string message;
@@ -2434,7 +2438,7 @@ namespace PS4GameMenu
 					std::snprintf(name, sizeof(name), "loading_carousel_%u", index + 1);
 					if (ImTextureData* art = GetCoverTexture(FindUiAsset(name)))
 						draw->AddImage(art->GetTexRef(), point(x, 475), point(x + art_size, 475 + art_size),
-							ImVec2(0, 0), ImVec2(1, 1), IM_COL32(225, 240, 255, 235));
+							ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 238, 236, 235));
 				}
 			}
 
@@ -2566,8 +2570,8 @@ namespace PS4GameMenu
 				"Vuelve a empezar el juego desde el arranque";
 			description_colors[InGameRowReset] = reset_armed ? tone_color(InGameToneError) : muted;
 			labels[InGameRowMainMenu] = "Volver a la biblioteca";
-			descriptions[InGameRowMainMenu] = "Cierra el juego y vuelve a la lista de juegos de PS4SX2";
-			labels[InGameRowExit] = "Salir de PS4SX2";
+			descriptions[InGameRowMainMenu] = "Cierra el juego y vuelve a la lista de juegos de PPsuperIA2";
+			labels[InGameRowExit] = "Salir de PPsuperIA2";
 			descriptions[InGameRowExit] = "Cierra el juego y sale de la aplicación";
 			const auto draw_option_icon = [&](unsigned row, float cx, float cy, bool selected) {
 				const ImU32 icon_bg = selected ? IM_COL32(214, 34, 34, 255) : IM_COL32(86, 18, 16, 255);
@@ -2936,7 +2940,7 @@ namespace PS4GameMenu
 			draw->AddRect(point(438, 322), point(1482, 758), IM_COL32(161, 39, 35, 225), 12 * scale,
 				1.5f * scale, 0);
 			image("menu_logo", 790, 338, 340, 113);
-			centered_text(960, 480, 32, white, "¿Cerrar PS4SX2?");
+			centered_text(960, 480, 32, white, "¿Cerrar PPsuperIA2?");
 			centered_text(960, 520, 18, muted, "¿Seguro que quieres salir de la aplicación?");
 			const auto dialog_button = [&](float x, const char* label, bool active) {
 				fill(x, 580, 260, 72, active ? IM_COL32(153, 18, 18, 255) : IM_COL32(54, 12, 11, 255), 10);
@@ -2945,7 +2949,7 @@ namespace PS4GameMenu
 					active ? 2.0f * scale : 1.0f * scale, 0);
 				centered_text(x + 130, 626, 20, active ? white : muted, label);
 			};
-			dialog_button(670, "Salir de PS4SX2", s_exit_confirm);
+			dialog_button(670, "Salir de PPsuperIA2", s_exit_confirm);
 			dialog_button(990, "Cancelar", !s_exit_confirm);
 			image("controle_x", 780, 694, 28, 28);
 			text(816, 715, 16, white, "Aceptar");

@@ -189,7 +189,7 @@ namespace PS4Primal
 	bool Launch(const std::string& image_path, const std::string& serial, const std::string& name, std::string& message)
 	{
 		mkdir(LauncherDirectory, 0777);
-		std::string text = "# Escrito por PS4SX2: " + name + "\n";
+		std::string text = "# Escrito por PPsuperIA2: " + name + "\n";
 		text += "--image-disc1=\"" + image_path + "\"\n";
 		if (!serial.empty())
 			text += "--ps2-title-id=" + serial + "\n";
@@ -217,7 +217,7 @@ namespace PS4Primal
 			s_exec_requested = true;
 			ProbeLog("Primal: %s serial=%s config=%s user=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
 				known ? "yes" : "no", user.empty() ? "no" : "yes", BundledEboot);
-			message = "Abriendo " + name + " con Primal...";
+			message = "Abriendo " + name + " con PPsuperIA2...";
 			return true;
 		}
 		int32_t user_id = 0;
@@ -231,7 +231,7 @@ namespace PS4Primal
 		const LaunchAppFunction launch_app = FindLaunchApp(function_name);
 		if (!launch_app)
 		{
-			message = "Esta PS4 no permite abrir otra aplicación desde PS4SX2 (no se encontró la función del sistema).";
+			message = "Esta PS4 no permite abrir el emulador PPsuperIA2 (no se encontró la función del sistema).";
 			return false;
 		}
 		const int32_t result = launch_app(title_id.c_str(), nullptr, &param);
@@ -242,15 +242,15 @@ namespace PS4Primal
 			const unsigned code = static_cast<unsigned>(result);
 			char detail[160];
 			if (code == 0x80940031u || code == 0x80940005u)
-				std::snprintf(detail, sizeof(detail), "No está instalado el PKG \"Lanzador PS2 (Primal)\" (%s).", title_id.c_str());
+				std::snprintf(detail, sizeof(detail), "No se encuentra el emulador PPsuperIA2 (%s): instala el PKG PPsuperIA2 completo.", title_id.c_str());
 			else if (code == 0x8094000cu)
-				std::snprintf(detail, sizeof(detail), "Primal ya está abierto: ciérralo desde el menú de la PS4 y vuelve a probar.");
+				std::snprintf(detail, sizeof(detail), "El emulador PPsuperIA2 ya está abierto: ciérralo desde el menú de la PS4 y vuelve a probar.");
 			else
-				std::snprintf(detail, sizeof(detail), "No se pudo abrir Primal (error %#x).", code);
+				std::snprintf(detail, sizeof(detail), "No se pudo abrir el emulador PPsuperIA2 (error %#x).", code);
 			message = detail;
 			return false;
 		}
-		message = "Abriendo " + name + " con Primal...";
+		message = "Abriendo " + name + " con PPsuperIA2...";
 		return true;
 	}
 
