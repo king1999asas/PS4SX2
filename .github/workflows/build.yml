@@ -121,7 +121,7 @@ jobs:
           retention-days: 14
 
   package:
-    name: Package PS4SX2
+    name: Package PPsuperIA2
     needs: compile
     runs-on: windows-2022
     timeout-minutes: 30

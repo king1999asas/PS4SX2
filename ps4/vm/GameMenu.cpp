@@ -39,6 +39,7 @@
 #include <pthread.h>
 #include <set>
 #include <string>
+#include <tuple>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -67,9 +68,6 @@ namespace PS4GameMenu
 		constexpr const char* BiosEntryName = "Menú del sistema PS2 (BIOS)";
 		constexpr const char* UiAssetsDirectory = "/app0/resources/ui";
 		constexpr const char* IntroDirectory = "/app0/resources/intro";
-		constexpr size_t GridColumns = 4;
-		constexpr size_t VisibleRows = 2;
-		constexpr size_t VisibleItems = GridColumns * VisibleRows;
 		enum class LibraryView : unsigned
 		{
 			Library,
@@ -147,6 +145,7 @@ namespace PS4GameMenu
 		bool s_visible = false;
 		bool s_connected = false;
 		bool s_sidebar_focused = false;
+		bool s_main_emu = false; // (AI-assisted) "Emulador de PS2: PPsuperIA2" is on (for the game chips)
 		bool s_exit_dialog_visible = false;
 		bool s_exit_confirm = false;
 		LibraryView s_library_view = LibraryView::Library;
@@ -239,9 +238,7 @@ namespace PS4GameMenu
 			if (!s_ui_images.empty())
 				return;
 			static constexpr const char* names[] = {
-				"menu_logo", "menu_biblioteca", "menu_disc", "menu_recentes", "menu_favoritos", "menu_configuracoes", "status_controle",
-				"controle_x", "controle_bola", "controle_options", "controle_quadrado", "controle_triangulo", "controle_l1", "controle_r1",
-				"navegacao_esquerda", "navegacao_direita", "loading_carousel_1", "loading_carousel_2",
+				"menu_logo", "status_controle", "controle_x", "controle_bola", "loading_carousel_1", "loading_carousel_2",
 				"loading_carousel_3", "loading_carousel_4"};
 			for (const char* name : names)
 			{
@@ -1419,8 +1416,10 @@ namespace PS4GameMenu
 
 		void Publish(const std::vector<Item>& items, LibraryView view)
 		{
-			MTGS::RunOnGSThread([items, view]() {
+			const bool main_emu = access("/data/PPsuperIA2/vm-use-ppsuperia2", F_OK) == 0;
+			MTGS::RunOnGSThread([items, view, main_emu]() {
 				ClearCoverTextures();
+				s_main_emu = main_emu;
 				s_items = items;
 				s_library_view = view;
 				s_loading_visible = false;
@@ -2113,31 +2112,26 @@ namespace PS4GameMenu
 			}
 			if (navigation && (navigation != held_direction || now >= next_repeat))
 			{
+				// (AI-assisted) Carousel: Left/Right move along the row, Up goes to the tabs;
+				// on the tabs Left/Right change the page and Down comes back to the row.
 				if (sidebar_focused)
 				{
 					unsigned next = static_cast<unsigned>(view);
-					if (navigation == ORBIS_PAD_BUTTON_UP && next > 0)
+					if (navigation == ORBIS_PAD_BUTTON_LEFT && next > 0)
 						set_view(static_cast<LibraryView>(next - 1));
-					else if (navigation == ORBIS_PAD_BUTTON_DOWN && next < 4)
+					else if (navigation == ORBIS_PAD_BUTTON_RIGHT && next < 4)
 						set_view(static_cast<LibraryView>(next + 1));
-					else if (navigation == ORBIS_PAD_BUTTON_RIGHT)
+					else if (navigation == ORBIS_PAD_BUTTON_DOWN)
 						sidebar_focused = false;
 				}
 				else
 				{
-					const size_t column = selected % GridColumns;
-					const size_t row = selected / GridColumns;
-					const size_t row_count = (items.size() + GridColumns - 1) / GridColumns;
-					if (navigation == ORBIS_PAD_BUTTON_LEFT && column == 0)
-						sidebar_focused = view != LibraryView::Cheats && view != LibraryView::Folders;
-					else if (navigation == ORBIS_PAD_BUTTON_LEFT)
+					if (navigation == ORBIS_PAD_BUTTON_LEFT && selected > 0)
 						--selected;
-					else if (navigation == ORBIS_PAD_BUTTON_RIGHT && column + 1 < GridColumns && selected + 1 < items.size())
+					else if (navigation == ORBIS_PAD_BUTTON_RIGHT && selected + 1 < items.size())
 						++selected;
-					else if (navigation == ORBIS_PAD_BUTTON_UP && selected >= GridColumns)
-						selected -= GridColumns;
-					else if (navigation == ORBIS_PAD_BUTTON_DOWN && row + 1 < row_count)
-						selected = std::min(selected + GridColumns, items.size() - 1);
+					else if (navigation == ORBIS_PAD_BUTTON_UP)
+						sidebar_focused = view != LibraryView::Cheats && view != LibraryView::Folders;
 				}
 				next_repeat = now + (navigation == held_direction ? 0.10 : 0.35);
 				status.clear();
@@ -2671,9 +2665,9 @@ namespace PS4GameMenu
 		}
 		if (!s_visible || s_items.empty())
 			return false;
-		// (AI-assisted) The launcher is drawn by the same Vulkan/ImGui device as
-		// the emulator. Keep this path free of file I/O so a library refresh never
-		// stalls the GS thread. Cover files will plug into the art slot later.
+		// (AI-assisted) PPsuperIA2 menu: tabs on top (L1/R1), one row of covers with the
+		// selected one large in the centre, and its details below. Drawn only with
+		// ImDrawList primitives and the cover textures: no file I/O on the GS thread.
 		ImDrawList* draw = ImGui::GetBackgroundDrawList();
 		ImFont* font = ImGui::GetFont();
 		const ImVec2 size = ImGui::GetIO().DisplaySize;
@@ -2683,12 +2677,14 @@ namespace PS4GameMenu
 		const auto fill = [&](float x, float y, float w, float h, ImU32 color, float radius = 12.0f) {
 			draw->AddRectFilled(point(x, y), point(x + w, y + h), color, radius * scale);
 		};
+		const auto text_width = [&](float pixels, const char* value) {
+			return font->CalcTextSizeA(pixels * scale, FLT_MAX, 0, value).x / scale;
+		};
 		const auto text = [&](float x, float baseline, float pixels, ImU32 color, const char* value) {
 			draw->AddText(font, pixels * scale, point(x, baseline - pixels * 0.82f), color, value);
 		};
 		const auto centered_text = [&](float center_x, float baseline, float pixels, ImU32 color, const char* value) {
-			const float width = font->CalcTextSizeA(pixels * scale, FLT_MAX, 0, value).x / scale;
-			text(center_x - width * 0.5f, baseline, pixels, color, value);
+			text(center_x - text_width(pixels, value) * 0.5f, baseline, pixels, color, value);
 		};
 		const auto image = [&](const char* name, float x, float y, float w, float h) {
 			if (ImTextureData* texture = GetCoverTexture(FindUiAsset(name)))
@@ -2708,230 +2704,391 @@ namespace PS4GameMenu
 			}
 			return value;
 		};
-		const ImU32 white = IM_COL32(239, 246, 253, 255);
-		const ImU32 muted = IM_COL32(193, 158, 157, 255);
-		const ImU32 faint = IM_COL32(145, 84, 82, 255);
-		const ImU32 accent = IM_COL32(255, 45, 45, 255);
-		const ImU32 card_bg = IM_COL32(52, 12, 12, 255);
-		const ImU32 art_a[] = {IM_COL32(116, 31, 29, 255), IM_COL32(92, 49, 58, 255),
-			IM_COL32(104, 58, 35, 255), IM_COL32(91, 59, 38, 255), IM_COL32(120, 58, 90, 255)};
-		const ImU32 art_b[] = {IM_COL32(46, 8, 10, 255), IM_COL32(63, 23, 28, 255),
-			IM_COL32(47, 24, 39, 255), IM_COL32(46, 22, 14, 255), IM_COL32(67, 25, 40, 255)};
-		draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(25, 3, 4, 255));
-		// Layered navy background and restrained diagonal lighting give the menu
-		// depth without adding a texture or a frame-time allocation.
-		draw->AddRectFilledMultiColor(point(0, 0), point(1920, 1080), IM_COL32(55, 9, 10, 255),
-			IM_COL32(29, 2, 3, 255), IM_COL32(34, 4, 5, 255), IM_COL32(21, 1, 2, 255));
-		for (int i = -4; i < 9; ++i)
-			draw->AddLine(point(266 + i * 108, 0), point(940 + i * 108, 1080), IM_COL32(119, 22, 23, 38), 1.0f * scale);
-		draw->AddCircle(point(1680, 130), 390.0f * scale, IM_COL32(151, 25, 22, 28), 72, 2.0f * scale);
-		draw->AddCircle(point(1680, 130), 310.0f * scale, IM_COL32(142, 17, 19, 24), 72, 2.0f * scale);
-		fill(0, 0, 286, 1080, IM_COL32(28, 3, 4, 244), 0);
-		fill(286, 0, 1634, 92, IM_COL32(34, 4, 4, 220), 0);
-		draw->AddLine(point(286, 92), point(1920, 92), IM_COL32(157, 41, 38, 110), 1.0f * scale);
-		image("menu_logo", 32, 0, 220, 73);
-		centered_text(142, 82, 11, muted, "PLAYSTATION 2 EMULATOR");
-		const size_t selected = std::min(s_selected, s_items.size() - 1);
+		const auto with_alpha = [](ImU32 color, float alpha) {
+			const unsigned a = static_cast<unsigned>(((color >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(alpha, 0.0f, 1.0f));
+			return (color & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
+		};
+		const ImU32 white = IM_COL32(246, 238, 238, 255);
+		const ImU32 muted = IM_COL32(201, 165, 168, 255);
+		const ImU32 faint = IM_COL32(128, 86, 90, 255);
+		const ImU32 accent = IM_COL32(255, 45, 58, 255);
+		const ImU32 card_bg = IM_COL32(40, 10, 13, 255);
+		const ImU32 art_a[] = {IM_COL32(150, 32, 40, 255), IM_COL32(112, 44, 70, 255),
+			IM_COL32(150, 70, 36, 255), IM_COL32(96, 40, 110, 255), IM_COL32(40, 70, 130, 255)};
+		const ImU32 art_b[] = {IM_COL32(46, 8, 12, 255), IM_COL32(40, 12, 26, 255),
+			IM_COL32(50, 20, 10, 255), IM_COL32(30, 12, 40, 255), IM_COL32(12, 22, 48, 255)};
+
+		// Background: deep red with a glow behind the carousel and a perspective floor.
+		draw->AddRectFilled(ImVec2(0, 0), size, IM_COL32(10, 2, 4, 255));
+		draw->AddRectFilledMultiColor(point(0, 0), point(1920, 1080), IM_COL32(58, 10, 16, 255),
+			IM_COL32(34, 5, 9, 255), IM_COL32(10, 2, 4, 255), IM_COL32(14, 3, 5, 255));
+		for (int ring = 16; ring >= 1; --ring)
+			draw->AddCircleFilled(point(960, 450), (130.0f + ring * 36.0f) * scale, IM_COL32(255, 28, 44, 3), 72);
+		for (int line = 0; line <= 9; ++line)
+		{
+			const float t = static_cast<float>(line) / 9.0f;
+			const float y = 760.0f + 320.0f * t * t;
+			draw->AddLine(point(0, y), point(1920, y), IM_COL32(255, 45, 58, static_cast<int>(8 + 26 * t)), 1.0f * scale);
+		}
+		for (int line = -14; line <= 14; ++line)
+			draw->AddLine(point(960 + line * 36.0f, 760), point(960 + line * 250.0f, 1080), IM_COL32(255, 45, 58, 16), 1.0f * scale);
+
+		// Controller glyphs drawn by hand (no PNGs): X, circle, triangle, square, OPTIONS, L1, R1.
+		enum Glyph { GlyphCross, GlyphCircle, GlyphTriangle, GlyphSquare, GlyphOptions, GlyphL1, GlyphR1 };
+		const auto glyph_width = [&](Glyph glyph) {
+			return glyph == GlyphOptions ? 92.0f : glyph == GlyphL1 || glyph == GlyphR1 ? 44.0f : 34.0f;
+		};
+		const auto draw_glyph = [&](Glyph glyph, float x, float cy, float alpha, bool mono = false) {
+			if (glyph == GlyphOptions || glyph == GlyphL1 || glyph == GlyphR1)
+			{
+				const float w = glyph_width(glyph);
+				draw->AddRect(point(x, cy - 15), point(x + w, cy + 15), with_alpha(IM_COL32(255, 255, 255, 150), alpha), 7 * scale, 1.6f * scale, 0);
+				const char* label = glyph == GlyphOptions ? "OPTIONS" : glyph == GlyphL1 ? "L1" : "R1";
+				centered_text(x + w * 0.5f, cy + 6, glyph == GlyphOptions ? 13.0f : 15.0f, with_alpha(white, alpha), label);
+				return;
+			}
+			const ImU32 colors[] = {IM_COL32(127, 181, 255, 255), IM_COL32(255, 123, 138, 255),
+				IM_COL32(94, 226, 181, 255), IM_COL32(233, 160, 255, 255)};
+			const ImU32 color = with_alpha(mono ? white : colors[glyph], alpha);
+			const float cx = x + 17;
+			draw->AddCircle(point(cx, cy), 16 * scale, color, 32, 1.8f * scale);
+			if (glyph == GlyphCross)
+			{
+				draw->AddLine(point(cx - 6, cy - 6), point(cx + 6, cy + 6), color, 2.2f * scale);
+				draw->AddLine(point(cx + 6, cy - 6), point(cx - 6, cy + 6), color, 2.2f * scale);
+			}
+			else if (glyph == GlyphCircle)
+				draw->AddCircle(point(cx, cy), 7 * scale, color, 24, 2.2f * scale);
+			else if (glyph == GlyphTriangle)
+				draw->AddTriangle(point(cx, cy - 8), point(cx + 7.5f, cy + 5.5f), point(cx - 7.5f, cy + 5.5f), color, 2.2f * scale);
+			else
+				draw->AddRect(point(cx - 6.5f, cy - 6.5f), point(cx + 6.5f, cy + 6.5f), color, 1.5f * scale, 2.2f * scale, 0);
+		};
+		const auto draw_star = [&](float cx, float cy, float r, ImU32 color) {
+			ImVec2 outer[5], inner[5];
+			for (int i = 0; i < 5; ++i)
+			{
+				const float a = -1.5708f + i * 1.25664f;
+				const float b = a + 0.62832f;
+				outer[i] = point(cx + std::cos(a) * r, cy + std::sin(a) * r);
+				inner[i] = point(cx + std::cos(b) * r * 0.45f, cy + std::sin(b) * r * 0.45f);
+			}
+			draw->AddConvexPolyFilled(inner, 5, color);
+			for (int i = 0; i < 5; ++i)
+				draw->AddTriangleFilled(outer[i], inner[i], inner[(i + 4) % 5], color);
+		};
+
+		const size_t count = s_items.size();
+		const size_t selected = std::min(s_selected, count - 1);
 		const Item& current = s_items[selected];
-		text(348, 59, 28, white, fit(current.name, 28, 1430).c_str());
-		if (PS4Release::HasUpdate())
-		{
-			fill(1480, 22, 408, 50, IM_COL32(91, 10, 8, 235), 10);
-			draw->AddRect(point(1480, 22), point(1888, 72), IM_COL32(255, 50, 42, 225), 10 * scale,
-				1.0f * scale, 0);
-			char update_text[96];
-			std::snprintf(update_text, sizeof(update_text), "Actualización disponible: %s", PS4Release::LatestVersion());
-			text(1502, 54, 17, white, update_text);
-		}
-		// The sidebar changes the data source while retaining the same grid.
-		static constexpr const char* sidebar_icons[] = {
-			"menu_biblioteca", "menu_disc", "menu_recentes", "menu_favoritos", "menu_configuracoes"};
-		static constexpr const char* sidebar_labels[] = {"Biblioteca", "Disco", "Recientes", "Favoritos", "Ajustes"};
 		const unsigned active_view = static_cast<unsigned>(s_library_view);
-		for (unsigned i = 0; i < 5; ++i)
-		{
-			const float y = 164.0f + static_cast<float>(i) * 72.0f;
-			const bool active = i == active_view;
-			if (active)
-			{
-				fill(24, y, 228, 58, s_sidebar_focused ? IM_COL32(158, 19, 19, 255) : IM_COL32(109, 13, 13, 225), 10);
-				draw->AddRect(point(24, y), point(252, y + 58), s_sidebar_focused ? IM_COL32(255, 54, 47, 255) : IM_COL32(181, 39, 35, 210),
-					10 * scale, s_sidebar_focused ? 2.0f * scale : 1.0f * scale, 0);
-			}
-			image(sidebar_icons[i], 43, y + 12, 34, 34);
-			text(91, y + 37, active ? 19 : 18, active ? white : muted, sidebar_labels[i]);
-		}
-		const size_t total_rows = (s_items.size() + GridColumns - 1) / GridColumns;
-		const size_t selected_row = selected / GridColumns;
-		const size_t max_first_row = total_rows > VisibleRows ? total_rows - VisibleRows : 0;
-		const size_t first_row = std::min(selected_row >= VisibleRows ? selected_row - (VisibleRows - 1) : 0, max_first_row);
-		const size_t first = first_row * GridColumns;
-		constexpr float card_w = 270, card_h = 382;
-		constexpr float grid_x = 346, grid_y = 120, column_step = 372, row_step = 400;
 		const bool disc_view = s_library_view == LibraryView::Disc;
-		if (disc_view)
-		{
-			const bool detected = current.path == PS4Disc::DevicePath;
-			if (ImTextureData* cover = GetCoverTexture(current.cover); detected && cover)
-			{
-				constexpr float x = 620, y = 230, w = 340, h = 480;
-				fill(x - 10, y - 10, w + 20, h + 20, IM_COL32(67, 10, 12, 210), 14);
-				fill(x, y, w, h, card_bg, 9);
-				draw->AddRect(point(x - 3, y - 3), point(x + w + 3, y + h + 3), accent, 10 * scale, 3.0f * scale, 0);
-				const float fit_scale = std::min((w - 4) / cover->Width, (h - 4) / cover->Height);
-				const float image_w = cover->Width * fit_scale, image_h = cover->Height * fit_scale;
-				const float image_x = x + (w - image_w) * 0.5f, image_y = y + (h - image_h) * 0.5f;
-				draw->AddImage(cover->GetTexRef(), point(image_x, image_y), point(image_x + image_w, image_y + image_h));
-			}
-			else
-				image("menu_disc", 810, 280, 180, 180);
-			text(1030, 340, 30, white, "DVD de PS2");
-			text(1030, 390, 20, muted, detected ? "Disco detectado. Pulsa X para empezar." : "Mete un DVD y pulsa Triángulo para comprobarlo.");
-		}
-		for (size_t slot = 0; !disc_view && slot < VisibleItems && first + slot < s_items.size(); ++slot)
-		{
-			const size_t index = first + slot;
-			const float x = grid_x + static_cast<float>(slot % GridColumns) * column_step;
-			const float y = grid_y + static_cast<float>(slot / GridColumns) * row_step;
-			const bool focused = index == selected;
-			fill(x - (focused ? 11 : 7), y - (focused ? 11 : 7), card_w + (focused ? 22 : 14),
-				card_h + (focused ? 24 : 14), focused ? IM_COL32(67, 10, 12, 210) : IM_COL32(30, 5, 6, 235), 14);
-			fill(x, y, card_w, card_h, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 9);
-			if (focused)
-			{
-				draw->AddRect(point(x - 3, y - 3), point(x + card_w + 3, y + card_h + 3), accent, 10 * scale, 3.0f * scale, 0);
-				draw->AddRect(point(x - 7, y - 7), point(x + card_w + 7, y + card_h + 7), IM_COL32(228, 28, 30, 105), 13 * scale, 2.0f * scale, 0);
-			}
-			// Cover slot: use the user's image from /data/PPsuperIA2/covers when it
-			// exists. The artwork fills the complete card and the selected title
-			// is shown once in the top bar.
-			fill(x + 2, y + 2, card_w - 4, card_h - 4, art_b[index % 5], 7);
-			if (ImTextureData* cover = GetCoverTexture(s_items[index].cover))
-			{
-				const float box_w = card_w - 4.0f;
-				const float box_h = card_h - 4.0f;
-				const float image_aspect = static_cast<float>(cover->Width) / static_cast<float>(cover->Height);
-				const float box_aspect = box_w / box_h;
-				float image_w = box_w;
-				float image_h = box_h;
-				if (image_aspect > box_aspect)
-					image_h = box_w / image_aspect;
-				else
-					image_w = box_h * image_aspect;
-				const float image_x = x + 2.0f + (box_w - image_w) * 0.5f;
-				const float image_y = y + 2.0f + (box_h - image_h) * 0.5f;
-				draw->AddImage(cover->GetTexRef(), point(image_x, image_y), point(image_x + image_w, image_y + image_h));
-			}
-			else
-			{
-				draw->AddRectFilledMultiColor(point(x + 2, y + 2), point(x + card_w - 2, y + card_h - 2), art_a[index % 5], art_b[index % 5],
-					IM_COL32(28, 4, 5, 255), art_a[index % 5]);
-				for (int stripe = 0; stripe < 4; ++stripe)
-					draw->AddLine(point(x + 2, y + 80 + stripe * 66), point(x + card_w - 2, y + 42 + stripe * 66), IM_COL32(255, 145, 139, 30), 2.0f * scale);
-				draw->AddCircleFilled(point(x + card_w * 0.5f, y + card_h * 0.5f), 46 * scale,
-					focused ? IM_COL32(224, 62, 56, 235) : IM_COL32(143, 40, 35, 225), 48);
-				if (IsSettingPath(s_items[index].path))
-				{
-					const LauncherSetting& setting = LauncherSettings[SettingIndex(s_items[index].path)];
-					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 7);
-					draw->AddText(font, 24 * scale, point(x + 22, y + 26), white, setting.name, nullptr, (card_w - 44) * scale);
-					fill(x + 20, y + 120, card_w - 40, 64, IM_COL32(255, 45, 45, focused ? 255 : 170), 12);
-					centered_text(x + card_w * 0.5f, y + 162, 22, white, s_items[index].detail.c_str());
-					draw->AddText(font, 17 * scale, point(x + 22, y + 210), muted, setting.help, nullptr, (card_w - 44) * scale);
-					text(x + 22, y + card_h - 22, 16, faint, "X: cambiar");
-				}
-				else if (IsCheatPath(s_items[index].path) || s_items[index].path == CheatSearchPath)
-				{
-					const bool on = s_items[index].detail == "Activado";
-					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 7);
-					draw->AddText(font, 23 * scale, point(x + 22, y + 26), white, s_items[index].name.c_str(), nullptr,
-						(card_w - 44) * scale);
-					fill(x + 20, y + 140, card_w - 40, 60, on ? IM_COL32(46, 170, 92, focused ? 255 : 190) :
-						IM_COL32(255, 45, 45, focused ? 255 : 150), 12);
-					centered_text(x + card_w * 0.5f, y + 180, 21, white, s_items[index].detail.c_str());
-					draw->AddText(font, 16 * scale, point(x + 22, y + 226), muted, s_items[index].help.c_str(), nullptr,
-						(card_w - 44) * scale);
-					text(x + 22, y + card_h - 22, 16, faint,
-						s_items[index].path == CheatSearchPath ? "X: buscar" : "X: activar / desactivar");
-				}
-				else if (IsFolderCard(s_items[index].path))
-				{
-					const std::string& card_path = s_items[index].path;
-					fill(x + 2, y + 2, card_w - 4, card_h - 4, focused ? IM_COL32(86, 18, 18, 255) : card_bg, 7);
-					draw->AddText(font, 24 * scale, point(x + 22, y + 26), white, s_items[index].name.c_str(), nullptr,
-						(card_w - 44) * scale);
-					fill(x + 20, y + 140, card_w - 40, 60, card_path == UseFolderPath ? IM_COL32(46, 170, 92, focused ? 255 : 190) :
-						IM_COL32(255, 45, 45, focused ? 255 : 170), 12);
-					centered_text(x + card_w * 0.5f, y + 180, 21, white, fit(s_items[index].detail, 21, card_w - 60).c_str());
-					draw->AddText(font, 16 * scale, point(x + 22, y + 226), muted, s_items[index].help.c_str(), nullptr,
-						(card_w - 44) * scale);
-					text(x + 22, y + card_h - 22, 16, faint, card_path == UseFolderPath ? "X: usar esta carpeta" :
-						card_path == GamesFolderPath ? "X: elegir carpeta" : "X: abrir");
-				}
-				else if (s_items[index].path == BiosEntryPath)
-				{
-					text(x + 24, y + card_h - 74, 24, white, "Menú de PS2");
-					text(x + 24, y + card_h - 40, 17, muted, "Iniciar BIOS sin disco");
-				}
-			}
-			if (s_items[index].favorite)
-			{
-				draw->AddCircleFilled(point(x + card_w - 25, y + 25), 20 * scale, IM_COL32(28, 3, 4, 225), 32);
-				image("menu_favoritos", x + card_w - 39, y + 11, 28, 28);
-			}
-		}
-		if (total_rows > VisibleRows)
-		{
-			constexpr float track_y = grid_y, track_h = card_h * 2.0f + (row_step - card_h);
-			fill(1815, track_y, 5, track_h, IM_COL32(94, 32, 30, 180), 3);
-			const float thumb_h = std::max(96.0f, track_h * static_cast<float>(VisibleRows) / static_cast<float>(total_rows));
-			const float thumb_y = track_y + (track_h - thumb_h) * static_cast<float>(first_row) / static_cast<float>(max_first_row);
-			fill(1815, thumb_y, 5, thumb_h, accent, 3);
-		}
-		if (!s_status.empty())
-			text(346, 936, 17, accent, fit(s_status, 17, 1496).c_str());
 		const bool settings_view = s_library_view == LibraryView::Settings;
-		const bool editing_game = settings_view && IsSettingPath(current.path) && !IsGlobalSetting(SettingIndex(current.path));
 		const bool cheats_view = s_library_view == LibraryView::Cheats;
 		const bool folders_view = s_library_view == LibraryView::Folders;
-		image("controle_x", 346, 1001, 30, 30);
-		text(384, 1023, 16, white, folders_view ? (current.path == UseFolderPath ? "Usar carpeta" : "Abrir") :
-			settings_view && current.path == GamesFolderPath ? "Elegir carpeta" :
-			cheats_view || (settings_view && IsSettingPath(current.path)) ? "Cambiar" : settings_view ? "Ajustar juego" : "Jugar");
+		const bool tabs_available = !cheats_view && !folders_view;
+
+		// Top bar: logo, tabs (or the sub-page title) and the update notice.
+		image("menu_logo", 56, 26, 180, 60);
+		if (tabs_available)
+		{
+			static constexpr const char* tab_labels[] = {"Biblioteca", "Disco", "Recientes", "Favoritos", "Ajustes"};
+			constexpr float tab_px = 23.0f, tab_gap = 48.0f;
+			float total = tab_gap * 4.0f;
+			for (const char* label : tab_labels)
+				total += text_width(tab_px, label);
+			float x = 960.0f - total * 0.5f;
+			draw_glyph(GlyphL1, x - 34 - glyph_width(GlyphL1), 58, 0.9f);
+			draw_glyph(GlyphR1, x + total + 34, 58, 0.9f);
+			for (unsigned i = 0; i < 5; ++i)
+			{
+				const float w = text_width(tab_px, tab_labels[i]);
+				const bool active = i == active_view;
+				if (active && s_sidebar_focused)
+				{
+					fill(x - 20, 34, w + 40, 48, accent, 24);
+					text(x, 66, tab_px, white, tab_labels[i]);
+				}
+				else
+				{
+					text(x, 66, tab_px, active ? white : muted, tab_labels[i]);
+					if (active)
+						fill(x, 80, w, 4, accent, 2);
+				}
+				x += w + tab_gap;
+			}
+		}
+		else
+			centered_text(960, 66, 26, white, cheats_view ? "Trucos" : "Carpeta de juegos");
+		if (PS4Release::HasUpdate())
+		{
+			char update_text[96];
+			std::snprintf(update_text, sizeof(update_text), "Actualización disponible: %s", PS4Release::LatestVersion());
+			const float w = text_width(17, update_text) + 36;
+			fill(1864 - w, 34, w, 46, IM_COL32(91, 10, 14, 235), 23);
+			draw->AddRect(point(1864 - w, 34), point(1864, 80), accent, 23 * scale, 1.0f * scale, 0);
+			text(1882 - w, 63, 17, white, update_text);
+		}
+
+		// Smooth scroll towards the selected card (frame-rate independent).
+		static float s_carousel_pos = 0.0f;
+		static unsigned s_carousel_view = ~0u;
+		static size_t s_carousel_count = 0;
+		static Common::Timer::Value s_carousel_time = 0;
+		const Common::Timer::Value now_ticks = Common::Timer::GetCurrentValue();
+		const float dt = s_carousel_time ? std::clamp(static_cast<float>(Common::Timer::ConvertValueToSeconds(now_ticks - s_carousel_time)), 0.0f, 0.1f) : 0.0f;
+		s_carousel_time = now_ticks;
+		const float target = static_cast<float>(selected);
+		if (s_carousel_view != active_view || s_carousel_count != count)
+		{
+			s_carousel_pos = target;
+			s_carousel_view = active_view;
+			s_carousel_count = count;
+		}
+		s_carousel_pos = std::clamp(s_carousel_pos, target - 4.0f, target + 4.0f);
+		s_carousel_pos += (target - s_carousel_pos) * (1.0f - std::exp(-dt * 14.0f));
+		if (std::fabs(target - s_carousel_pos) < 0.002f)
+			s_carousel_pos = target;
+
+		// Card geometry by distance from the centre: width, centre offset and brightness.
+		const auto slot = [](float r, float& center_x, float& width, float& bright) {
+			static constexpr float W[] = {380.0f, 280.0f, 230.0f, 200.0f, 180.0f};
+			static constexpr float X[] = {0.0f, 364.0f, 653.0f, 902.0f, 1126.0f};
+			static constexpr float B[] = {1.0f, 0.62f, 0.45f, 0.30f, 0.0f};
+			const float a = std::min(std::fabs(r), 4.0f);
+			const int i = std::min(static_cast<int>(a), 3);
+			const float f = a - static_cast<float>(i);
+			width = W[i] + (W[i + 1] - W[i]) * f;
+			bright = B[i] + (B[i + 1] - B[i]) * f;
+			const float offset = X[i] + (X[i + 1] - X[i]) * f;
+			center_x = 960.0f + (r < 0 ? -offset : offset);
+		};
+		constexpr float card_aspect = 1.40f, row_center_y = 452.0f;
+		const auto draw_card = [&](size_t index, float x, float y, float w, float h, bool focused, float bright) {
+			const Item& item = s_items[index];
+			const float k = w / 270.0f;
+			if (focused)
+			{
+				for (int glow = 5; glow >= 1; --glow)
+				{
+					const float spread = glow * 7.0f;
+					fill(x - spread, y - spread, w + spread * 2, h + spread * 2, IM_COL32(255, 30, 45, 14), 16 + spread);
+				}
+			}
+			else
+				fill(x + 6, y + 14, w, h, IM_COL32(0, 0, 0, 120), 14 * k);
+			fill(x, y, w, h, card_bg, 14 * k);
+			if (ImTextureData* cover = GetCoverTexture(item.cover))
+			{
+				const float box_w = w - 4.0f, box_h = h - 4.0f;
+				const float fit_scale = std::min(box_w / cover->Width, box_h / cover->Height);
+				const float image_w = cover->Width * fit_scale, image_h = cover->Height * fit_scale;
+				const float image_x = x + 2.0f + (box_w - image_w) * 0.5f, image_y = y + 2.0f + (box_h - image_h) * 0.5f;
+				draw->AddImageRounded(cover->GetTexRef(), point(image_x, image_y), point(image_x + image_w, image_y + image_h),
+					ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 11 * k * scale);
+			}
+			else if (IsSettingPath(item.path) || IsCheatPath(item.path) || item.path == CheatSearchPath || IsFolderCard(item.path))
+			{
+				// Option cards: name at the top, the current value in a pill.
+				const bool green = (IsCheatPath(item.path) && item.detail == "Activado") || item.path == UseFolderPath;
+				fill(x + 2, y + 2, w - 4, h - 4, focused ? IM_COL32(70, 14, 20, 255) : IM_COL32(48, 11, 15, 255), 12 * k);
+				fill(x + 2, y + 2, w - 4, 8 * k, accent, 4 * k);
+				const std::string name = IsSettingPath(item.path) ? LauncherSettings[SettingIndex(item.path)].name : item.name;
+				draw->AddText(font, 25 * k * scale, point(x + 20 * k, y + 30 * k), white, name.c_str(), nullptr, (w - 40 * k) * scale);
+				const float pill_y = y + h * 0.52f;
+				fill(x + 18 * k, pill_y, w - 36 * k, 62 * k, green ? IM_COL32(46, 170, 92, 255) : accent, 31 * k);
+				const std::string value = fit(item.detail.empty() ? std::string("Abrir") : item.detail, 22 * k, w - 64 * k);
+				centered_text(x + w * 0.5f, pill_y + 40 * k, 22 * k, white, value.c_str());
+			}
+			else
+			{
+				// Game without a cover: gradient, diagonal light and a disc, with the name.
+				draw->AddRectFilledMultiColor(point(x + 2, y + 2), point(x + w - 2, y + h - 2), art_a[index % 5], art_b[index % 5],
+					IM_COL32(20, 4, 6, 255), art_a[index % 5]);
+				for (int stripe = 0; stripe < 4; ++stripe)
+					draw->AddLine(point(x + 2, y + (90 + stripe * 70) * k), point(x + w - 2, y + (40 + stripe * 70) * k),
+						IM_COL32(255, 170, 170, 26), 2.0f * scale);
+				const float disc_y = y + h * 0.40f;
+				draw->AddCircleFilled(point(x + w * 0.5f, disc_y), 58 * k * scale, IM_COL32(255, 255, 255, 34), 48);
+				draw->AddCircle(point(x + w * 0.5f, disc_y), 58 * k * scale, IM_COL32(255, 255, 255, 90), 48, 2.0f * scale);
+				draw->AddCircleFilled(point(x + w * 0.5f, disc_y), 12 * k * scale, IM_COL32(20, 4, 6, 220), 24);
+				const char* name = item.path == BiosEntryPath ? "Menú de PS2" : item.name.c_str();
+				draw->AddText(font, 21 * k * scale, point(x + 18 * k, y + h - 92 * k), white, name, nullptr, (w - 36 * k) * scale);
+			}
+			if (item.favorite)
+			{
+				draw->AddCircleFilled(point(x + w - 26 * k, y + 26 * k), 19 * k * scale, IM_COL32(16, 3, 5, 220), 32);
+				draw_star(x + w - 26 * k, y + 26 * k, 12 * k, IM_COL32(255, 196, 64, 255));
+			}
+			if (focused)
+				draw->AddRect(point(x - 4, y - 4), point(x + w + 4, y + h + 4), accent, 16 * k * scale, 3.5f * scale, 0);
+			if (bright < 1.0f)
+				fill(x - 1, y - 1, w + 2, h + 2, IM_COL32(12, 2, 4, static_cast<int>((1.0f - bright) * 225.0f)), 14 * k);
+		};
+
+		// Carousel: far cards first, the selected one last.
+		{
+			size_t order[9];
+			size_t visible = 0;
+			const long first = std::max(0L, static_cast<long>(std::floor(s_carousel_pos)) - 4);
+			const long last = std::min(static_cast<long>(count) - 1, static_cast<long>(std::ceil(s_carousel_pos)) + 4);
+			for (long i = first; i <= last && visible < 9; ++i)
+				order[visible++] = static_cast<size_t>(i);
+			std::sort(order, order + visible, [&](size_t a, size_t b) {
+				return std::fabs(static_cast<float>(a) - s_carousel_pos) > std::fabs(static_cast<float>(b) - s_carousel_pos);
+			});
+			for (size_t n = 0; n < visible; ++n)
+			{
+				const size_t index = order[n];
+				float center_x, w, bright;
+				slot(static_cast<float>(index) - s_carousel_pos, center_x, w, bright);
+				if (bright <= 0.01f)
+					continue;
+				const float h = w * card_aspect;
+				draw_card(index, center_x - w * 0.5f, row_center_y - h * 0.5f, w, h, index == selected, bright);
+			}
+		}
+		// Position track.
+		if (count > 1)
+		{
+			constexpr float track_w = 360.0f, track_x = 960.0f - track_w * 0.5f, track_y = 750.0f;
+			fill(track_x, track_y, track_w, 4, IM_COL32(255, 255, 255, 38), 2);
+			const float thumb_w = std::clamp(track_w / static_cast<float>(count), 22.0f, track_w);
+			const float thumb_x = track_x + (track_w - thumb_w) * static_cast<float>(selected) / static_cast<float>(count - 1);
+			fill(thumb_x, track_y - 1, thumb_w, 6, accent, 3);
+			char position[32];
+			std::snprintf(position, sizeof(position), "%zu / %zu", selected + 1, count);
+			text(track_x + track_w + 18, track_y + 9, 16, faint, position);
+		}
+
+		// Details of the selected card.
+		const bool is_option = IsSettingPath(current.path) || IsCheatPath(current.path) || current.path == CheatSearchPath ||
+		                       IsFolderCard(current.path);
+		const bool is_game = !current.path.empty() && !is_option && current.path != BiosEntryPath;
+		const bool disc_detected = disc_view && current.path == PS4Disc::DevicePath;
+		std::string title = IsSettingPath(current.path) ? LauncherSettings[SettingIndex(current.path)].name : current.name;
+		if (disc_view && !disc_detected)
+			title = "DVD de PS2";
+		else if (current.path == BiosEntryPath)
+			title = "Menú del sistema PS2";
+		centered_text(960, 822, 44, white, fit(title, 44, 1500).c_str());
+		std::vector<std::pair<std::string, bool>> chips;
+		if (is_game && !disc_view)
+		{
+			std::string format = current.path.substr(current.path.find_last_of('.') == std::string::npos ? current.path.size() : current.path.find_last_of('.') + 1);
+			for (char& c : format)
+				c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+			if (!format.empty() && format.size() <= 4)
+				chips.emplace_back(format, false);
+			if (!current.serial.empty())
+				chips.emplace_back(current.serial, false);
+			if (current.platform == GamePlatform::PS1)
+				chips.emplace_back("PlayStation", false);
+			else
+				chips.emplace_back(s_main_emu && format == "ISO" ? "Emulador: PPsuperIA2" : "Emulador: PCSX2", true);
+			if (current.favorite)
+				chips.emplace_back("Favorito", false);
+		}
+		else if (current.path == BiosEntryPath)
+			chips.emplace_back("Sin disco", false);
+		else if (is_option && !current.detail.empty())
+			chips.emplace_back(current.detail, true);
+		else if (disc_detected)
+			chips.emplace_back("DVD", true);
+		if (!chips.empty())
+		{
+			constexpr float chip_px = 18.0f, chip_pad = 16.0f, chip_gap = 12.0f;
+			float total = chip_gap * static_cast<float>(chips.size() - 1);
+			for (auto& chip : chips)
+			{
+				chip.first = fit(chip.first, chip_px, 700);
+				total += text_width(chip_px, chip.first.c_str()) + chip_pad * 2;
+			}
+			float x = 960.0f - total * 0.5f;
+			for (const auto& chip : chips)
+			{
+				const float w = text_width(chip_px, chip.first.c_str()) + chip_pad * 2;
+				fill(x, 842, w, 36, chip.second ? IM_COL32(255, 45, 58, 40) : IM_COL32(255, 255, 255, 20), 18);
+				draw->AddRect(point(x, 842), point(x + w, 878), chip.second ? IM_COL32(255, 45, 58, 150) : IM_COL32(255, 255, 255, 40),
+					18 * scale, 1.0f * scale, 0);
+				text(x + chip_pad, 867, chip_px, chip.second ? IM_COL32(255, 186, 190, 255) : IM_COL32(234, 214, 215, 255), chip.first.c_str());
+				x += w + chip_gap;
+			}
+		}
+		const char* help = nullptr;
+		if (IsSettingPath(current.path))
+			help = LauncherSettings[SettingIndex(current.path)].help;
+		else if (is_option && !current.help.empty())
+			help = current.help.c_str();
+		else if (disc_view)
+			help = disc_detected ? "Disco detectado. Pulsa X para empezar." : "Mete un DVD y pulsa Triángulo para comprobarlo.";
+		if (help)
+		{
+			// Up to two lines, centred as a block.
+			const float wrap = 1240.0f;
+			const ImVec2 block = font->CalcTextSizeA(21.0f * scale, FLT_MAX, wrap * scale, help);
+			const float block_w = std::min(wrap, block.x / scale);
+			draw->PushClipRect(point(0, 892), point(1920, 892 + 2 * 21.0f * 1.25f + 6), true);
+			draw->AddText(font, 21.0f * scale, point(960.0f - block_w * 0.5f, 896), muted, help, nullptr, wrap * scale);
+			draw->PopClipRect();
+		}
+		else if (is_game || current.path == BiosEntryPath)
+		{
+			// Main action as a red pill under the details.
+			const char* label = "Jugar";
+			const float w = text_width(22, label) + glyph_width(GlyphCross) + 70;
+			fill(960 - w * 0.5f, 900, w, 54, accent, 27);
+			draw_glyph(GlyphCross, 960 - w * 0.5f + 24, 927, 1.0f, true);
+			text(960 - w * 0.5f + 24 + glyph_width(GlyphCross) + 14, 935, 22, white, label);
+		}
+
+		// Footer: status on the left, button hints on the right.
+		if (!s_status.empty())
+			text(60, 1046, 18, accent, fit(s_status, 18, 860).c_str());
+		const bool editing_game = settings_view && IsSettingPath(current.path) && !IsGlobalSetting(SettingIndex(current.path));
+		std::vector<std::tuple<Glyph, const char*, bool>> hints;
 		if (folders_view)
 		{
-			image("controle_triangulo", 500, 1001, 30, 30);
-			text(538, 1023, 16, white, "Actualizar");
-			image("controle_bola", 760, 1001, 30, 30);
-			text(798, 1023, 16, white, "Atrás");
+			hints.emplace_back(GlyphCross, current.path == UseFolderPath ? "Usar carpeta" : "Abrir", true);
+			hints.emplace_back(GlyphTriangle, "Actualizar", true);
+			hints.emplace_back(GlyphCircle, "Atrás", true);
 		}
 		else if (cheats_view)
 		{
-			image("controle_triangulo", 500, 1001, 30, 30);
-			text(538, 1023, 16, white, "Buscar en internet");
-			image("controle_bola", 760, 1001, 30, 30);
-			text(798, 1023, 16, white, "Volver");
+			hints.emplace_back(GlyphCross, "Cambiar", true);
+			hints.emplace_back(GlyphTriangle, "Buscar en internet", true);
+			hints.emplace_back(GlyphCircle, "Volver", true);
 		}
-		else if (!disc_view && !settings_view)
+		else if (settings_view)
 		{
-			image("controle_quadrado", 500, 1001, 30, 30);
-			text(538, 1023, 16, current.path.empty() || current.path == BiosEntryPath || IsSettingPath(current.path) ? muted : white,
-				current.favorite ? "Quitar favorito" : "Añadir favorito");
+			hints.emplace_back(GlyphCross, current.path == GamesFolderPath ? "Elegir carpeta" : IsSettingPath(current.path) ? "Cambiar" : "Ajustar juego", true);
+			hints.emplace_back(GlyphTriangle, "Recargar biblioteca", true);
+			hints.emplace_back(GlyphCircle, editing_game ? "Volver" : "Salir", true);
 		}
-		// Disc has no favorite action: use the next Library slots without an empty gap.
-		const float refresh_x = disc_view ? 500.0f : 760.0f;
-		const float exit_x = disc_view ? 760.0f : 1035.0f;
-		if (!cheats_view && !folders_view)
+		else if (disc_view)
 		{
-			image("controle_triangulo", refresh_x, 1001, 30, 30);
-			text(refresh_x + 38, 1023, 16, white, disc_view ? "Comprobar disco" : "Recargar biblioteca");
-			image("controle_bola", exit_x, 1001, 30, 30);
-			text(exit_x + 38, 1023, 16, muted, editing_game ? "Volver" : "Salir");
+			hints.emplace_back(GlyphCross, "Jugar", disc_detected);
+			hints.emplace_back(GlyphTriangle, "Comprobar disco", true);
+			hints.emplace_back(GlyphCircle, "Salir", true);
 		}
-		if (!cheats_view && !folders_view && !disc_view && s_library_view != LibraryView::Settings)
+		else
 		{
-			image("controle_options", 1230, 1001, 45, 32);
-			text(1284, 1023, 16, current.platform == GamePlatform::PS2 && current.crc != 0 ? white : muted, "Trucos");
+			hints.emplace_back(GlyphSquare, current.favorite ? "Quitar favorito" : "Añadir favorito", is_game);
+			hints.emplace_back(GlyphTriangle, "Recargar biblioteca", true);
+			hints.emplace_back(GlyphCircle, "Salir", true);
+			hints.emplace_back(GlyphOptions, "Trucos", current.platform == GamePlatform::PS2 && current.crc != 0);
+		}
+		{
+			float x = 1864.0f;
+			for (auto it = hints.rbegin(); it != hints.rend(); ++it)
+			{
+				const auto& [glyph, label, enabled] = *it;
+				x -= text_width(18, label);
+				text(x, 1046, 18, enabled ? IM_COL32(234, 214, 215, 255) : faint, label);
+				x -= glyph_width(glyph) + 10;
+				draw_glyph(glyph, x, 1040, enabled ? 1.0f : 0.4f);
+				x -= 34;
+			}
 		}
 		if (s_exit_dialog_visible)
 		{
@@ -2952,10 +3109,10 @@ namespace PS4GameMenu
 			};
 			dialog_button(670, "Salir de PPsuperIA2", s_exit_confirm);
 			dialog_button(990, "Cancelar", !s_exit_confirm);
-			image("controle_x", 780, 694, 28, 28);
-			text(816, 715, 16, white, "Aceptar");
-			image("controle_bola", 995, 694, 28, 28);
-			text(1031, 715, 16, muted, "Volver");
+			draw_glyph(GlyphCross, 780, 708, 1.0f);
+			text(824, 715, 16, white, "Aceptar");
+			draw_glyph(GlyphCircle, 995, 708, 1.0f);
+			text(1039, 715, 16, muted, "Volver");
 		}
 		return true;
 	}
