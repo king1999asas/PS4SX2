@@ -2298,13 +2298,13 @@ namespace PS4GameMenu
 						while (scePadReadState(pad, &data) == 0 && data.connected && (data.buttons & ORBIS_PAD_BUTTON_CROSS))
 							Threading::Sleep(16);
 						// (AI-assisted) The cheats and patches switched on in Trucos also work here: they go
-						// to the emulator as a Lua title config that writes them every frame.
+						// to the emulator's Lua title config (with the in-game menu), written every frame.
 						std::vector<std::string> cheat_names, patch_names;
 						for (const std::string& key : LoadEnabledCheats(items[selected].serial))
 							(key[0] == 'C' ? cheat_names : patch_names).push_back(key.substr(2));
 						u32 cheat_groups = 0;
 						const std::string cheats_lua = items[selected].serial.empty() ? std::string() :
-							Patch::BuildMainEmulatorLua(items[selected].serial, items[selected].crc, cheat_names, patch_names, &cheat_groups);
+							Patch::BuildMainEmulatorCheats(items[selected].serial, items[selected].crc, cheat_names, patch_names, &cheat_groups);
 						std::string message;
 						if (PPEmu::Launch(path, items[selected].serial, items[selected].name, message, cheats_lua))
 						{

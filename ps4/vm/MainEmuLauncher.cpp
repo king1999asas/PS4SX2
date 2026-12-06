@@ -37,8 +37,8 @@ namespace PPEmu
 	{
 		constexpr const char* LauncherDirectory = "/data/PPsuperIA2/emulador";
 		constexpr const char* GameFile = "/data/PPsuperIA2/emulador/juego.txt";
-		// (AI-assisted) Lua title configs with the enabled cheats (SERIAL_config.lua).
-		constexpr const char* CheatsDirectory = "/data/PPsuperIA2/emulador/trucos";
+		// (AI-assisted) Lua title configs (SERIAL_config.lua): in-game menu and enabled cheats.
+		constexpr const char* LuaDirectory = "/data/PPsuperIA2/emulador/lua";
 		constexpr const char* UserConfigDirectory = "/data/PPsuperIA2/ajustes-emulador";
 		constexpr const char* TitleIdFile = "/data/PPsuperIA2/emulador-titleid.txt";
 		constexpr const char* DefaultTitleId = "SLUS99999";
@@ -165,6 +165,231 @@ namespace PPEmu
 		}
 	} // namespace
 
+	namespace
+	{
+		// (AI-assisted) Lua title config for Sony's emulator (Lua 5.3). The emulator loads
+		// <--path-patches>/<title id>_config.lua like the PS2 Classics' own configs; the calls used
+		// here (getEEObject().ReadMem32/WriteMem32, getEmuObject().GetPad/AddVsyncHook/ThrottleFast/
+		// ThrottleMax/ThrottleNorm/SetDisplayAspectWide/SetDisplayAspectNormal, getSpriteObject,
+		// getTextureObject and Global_InitGpuResources) are the ones those configs use.
+		// Part 1: memory helpers and the cheat runner (follows Patch::handle_extended_t).
+		constexpr const char* LuaRuntime = R"LUA(apiRequest(1.1)
+local ee = getEEObject()
+local emu = getEmuObject()
+local function r32(a) return ee.ReadMem32(a & 0x0FFFFFFC) & 0xFFFFFFFF end
+local function w32(a, v)
+	a = a & 0x0FFFFFFC
+	v = v & 0xFFFFFFFF
+	if r32(a) ~= v then ee.WriteMem32(a, v) end
+end
+local function r16(a) return (r32(a) >> ((a & 2) * 8)) & 0xFFFF end
+local function w16(a, v)
+	local s = (a & 2) * 8
+	w32(a, (r32(a) & ~(0xFFFF << s)) | ((v & 0xFFFF) << s))
+end
+local function r8(a) return (r32(a) >> ((a & 3) * 8)) & 0xFF end
+local function w8(a, v)
+	local s = (a & 3) * 8
+	w32(a, (r32(a) & ~(0xFF << s)) | ((v & 0xFF) << s))
+end
+local function isnull(m) return ((m & 0x0FFFFFFF) & 0x3FFFFFFC) == 0 end
+local function run(c)
+	local skip, prev, paddr, count, inc, last, null = 0, 0, 0, 0, 0, 0, false
+	local function pointer_write()
+		if last == 0 then w8(paddr, inc) elseif last == 1 then w16(paddr, inc) elseif last == 2 then w32(paddr, inc) end
+	end
+	for i = 1, #c, 3 do
+		local k, a, d = c[i], c[i + 1], c[i + 2]
+		if k == 0 then w8(a, d)
+		elseif k == 1 then w16(a, d)
+		elseif k == 2 then w32(a, d)
+		elseif skip > 0 then skip = skip - 1
+		elseif prev == 0x3040 then w32(paddr, r32(paddr) + a); prev = 0
+		elseif prev == 0x3050 then w32(paddr, r32(paddr) - a); prev = 0
+		elseif prev == 0x4000 then
+			for n = 0, count - 1 do w32(paddr + n * inc, a + d * n) end
+			prev = 0
+		elseif prev == 0x5000 then
+			for n = 0, count - 1 do w8((a + n) & 0x0FFFFFFF, r8(paddr + n)) end
+			prev = 0
+		elseif prev == 0x6000 then
+			null = false
+			count = a & 0xFFFF
+			if count == 0 then count = 1 end
+			last = (a >> 16) & 0xF
+			local m = r32(paddr)
+			if isnull(m) then null = true end
+			paddr = (m + d) & 0xFFFFFFFF
+			count = count - 1
+			if count == 0 then
+				prev = 0
+				if not null then pointer_write() end
+			else
+				prev = 0x6001
+			end
+		elseif prev == 0x6001 then
+			local m = 0
+			if not null then
+				m = r32(paddr)
+				if isnull(m) then null = true end
+			end
+			paddr = (m + a) & 0xFFFFFFFF
+			count = count - 1
+			if count == 0 then
+				prev = 0
+				if not null then pointer_write() end
+			else
+				if not null then
+					m = r32(paddr)
+					if isnull(m) then null = true end
+				else
+					m = 0
+				end
+				paddr = (m + d) & 0xFFFFFFFF
+				count = count - 1
+				if count == 0 then
+					prev = 0
+					if not null then pointer_write() end
+				end
+			end
+		else
+			local t = a >> 28
+			if t == 0 then w8(a, d); prev = 0
+			elseif t == 1 then w16(a, d); prev = 0
+			elseif t == 2 then w32(a, d); prev = 0
+			elseif t == 3 then
+				local s = a & 0xFFFF0000
+				if s == 0x30000000 then w8(d, r8(d) + (a & 0xFF)); prev = 0
+				elseif s == 0x30100000 then w8(d, r8(d) - (a & 0xFF)); prev = 0
+				elseif s == 0x30200000 then w16(d, r16(d) + (a & 0xFFFF)); prev = 0
+				elseif s == 0x30300000 then w16(d, r16(d) - (a & 0xFFFF)); prev = 0
+				elseif s == 0x30400000 then prev = 0x3040; paddr = d
+				elseif s == 0x30500000 then prev = 0x3050; paddr = d end
+			elseif t == 4 then
+				count = (d >> 16) & 0xFFFF; inc = (d & 0xFFFF) * 4; paddr = a & 0x0FFFFFFF; prev = 0x4000
+			elseif t == 5 then
+				paddr = a & 0x0FFFFFFF; count = d; prev = 0x5000
+			elseif t == 6 then
+				paddr = a & 0x0FFFFFFF; inc = d; count = 0; prev = 0x6000
+			elseif t == 7 then
+				local s = (d >> 20) & 0xF
+				if s == 0 then w8(a, r8(a) | (d & 0xFF))
+				elseif s == 1 then w16(a, r16(a) | (d & 0xFFFF))
+				elseif s == 2 then w8(a, r8(a) & (d & 0xFF))
+				elseif s == 3 then w16(a, r16(a) & (d & 0xFFFF))
+				elseif s == 4 then w8(a, r8(a) ~ (d & 0xFF))
+				elseif s == 5 then w16(a, r16(a) ~ (d & 0xFFFF)) end
+			elseif t == 0xD or t == 0xE then
+				local ca, cd = a, d
+				if t == 0xE then
+					ca = 0xD0000000 | (d & 0x0FFFFFFF)
+					cd = (a & 0xFFFF) | ((a & 0x00FF0000) << 8) | ((a & 0x0F000000) >> 8) | ((d & 0xF0000000) >> 8)
+				end
+				local size, cond = (cd >> 16) & 0xF, (cd >> 20) & 0xF
+				local m, v
+				if size == 0 then m = r16(ca); v = cd & 0xFFFF elseif size == 1 then m = r8(ca); v = cd & 0xFF end
+				if m then
+					local fail = (cond == 0 and m ~= v) or (cond == 1 and m == v) or (cond == 2 and m >= v) or
+						(cond == 3 and m <= v) or (cond == 4 and (m & v) ~= 0) or (cond == 5 and (m & v) == 0) or
+						(cond == 6 and (m | v) ~= 0) or (cond == 7 and (m | v) == 0)
+					if fail then
+						skip = (cd >> 24) & 0xFF
+						if skip == 0 then skip = 1 end
+					end
+					prev = 0
+				end
+			end
+		end
+	end
+end
+)LUA";
+		// Part 2 (after "local groups = {...}"): the in-game menu (L3 + R3), drawn with sprites cut
+		// from /app0/resources/ui/menu_juego.png (tools/ingame-menu/make_atlas.py has its layout).
+		constexpr const char* LuaMenu = R"LUA(local B_UP, B_DOWN, B_LEFT, B_RIGHT = 0x0010, 0x0040, 0x0080, 0x0020
+local B_CROSS, B_CIRCLE, B_L3R3 = 0x4000, 0x2000, 0x0006
+local M = {open = false, sel = 1, prev = 0, aspect = 1, speed = 1, cheats = #groups > 0, dirty = true}
+local spr, tex = {}, nil
+local sprites_ok = pcall(function()
+	tex = getTextureObject(1)
+	for i = 1, 5 do spr[i] = getSpriteObject(i) end
+end)
+Global_InitGpuResources = function()
+	if tex then pcall(function() tex.Load("./resources/ui/menu_juego.png") end) end
+end
+local PX, PY = 410, 160
+local function place(s, u, v, w, h, x, y)
+	s.BindTexture(1)
+	s.BindFragmentShader(0)
+	s.SetPosUV(u, v)
+	s.SetSizeUV(w, h)
+	s.SetPosXY(x, y)
+	s.SetSizeXY(w, h)
+	s.Enable()
+end
+local function value_index(row)
+	if row == 2 then return M.aspect == 1 and 0 or 1 end
+	if row == 3 then return M.speed + 1 end
+	if #groups == 0 then return 7 end
+	return M.cheats and 5 or 6
+end
+local function draw()
+	if not sprites_ok then return end
+	if not M.open then
+		for i = 1, 5 do spr[i].Disable() end
+		return
+	end
+	place(spr[1], 0, 0, 1100, 760, PX, PY)
+	place(spr[2], 0, 770, 1020, 96, PX + 40, PY + 136 + (M.sel - 1) * 104)
+	for row = 2, 4 do
+		local n = value_index(row)
+		place(spr[row + 1], (n % 4) * 270, 880 + (n // 4) * 60, 260, 56, PX + 780, PY + 156 + (row - 1) * 104)
+	end
+end
+local function change(row, dir)
+	if row == 2 then
+		M.aspect = M.aspect == 1 and 2 or 1
+		if M.aspect == 1 then emu.SetDisplayAspectWide() else emu.SetDisplayAspectNormal() end
+	elseif row == 3 then
+		M.speed = (M.speed - 1 + dir) % 3 + 1
+		if M.speed == 1 then emu.ThrottleNorm() end
+	elseif row == 4 and #groups > 0 then
+		M.cheats = not M.cheats
+	end
+end
+local function input()
+	local pad = emu.GetPad() or 0
+	local pressed = pad & ~M.prev
+	M.prev = pad
+	if (pad & B_L3R3) == B_L3R3 and (pressed & B_L3R3) ~= 0 then
+		M.open = not M.open
+		M.dirty = true
+		return
+	end
+	if not M.open or pressed == 0 then return end
+	if (pressed & B_UP) ~= 0 then M.sel = (M.sel - 2) % 5 + 1
+	elseif (pressed & B_DOWN) ~= 0 then M.sel = M.sel % 5 + 1
+	elseif (pressed & B_LEFT) ~= 0 then change(M.sel, -1)
+	elseif (pressed & B_RIGHT) ~= 0 then change(M.sel, 1)
+	elseif (pressed & B_CROSS) ~= 0 then
+		if M.sel == 1 then M.open = false else change(M.sel, 1) end
+	elseif (pressed & B_CIRCLE) ~= 0 then M.open = false end
+	M.dirty = true
+end
+local function frame()
+	pcall(input)
+	if M.cheats then
+		for _, g in ipairs(groups) do pcall(run, g) end
+	end
+	if M.speed == 2 then pcall(emu.ThrottleFast) elseif M.speed == 3 then pcall(emu.ThrottleMax) end
+	if M.dirty then
+		M.dirty = false
+		pcall(draw)
+	end
+end
+emu.AddVsyncHook(function() pcall(frame) end)
+)LUA";
+	} // namespace
+
 	std::string LauncherTitleId()
 	{
 		std::string id = ReadText(TitleIdFile, 64);
@@ -189,27 +414,25 @@ namespace PPEmu
 	}
 
 	bool Launch(const std::string& image_path, const std::string& serial, const std::string& name, std::string& message,
-		const std::string& cheats_lua)
+		const std::string& cheat_groups)
 	{
 		mkdir(LauncherDirectory, 0777);
 		std::string text = "# Escrito por PPsuperIA2: " + name + "\n";
 		text += "--image-disc1=\"" + image_path + "\"\n";
 		if (!serial.empty())
 			text += "--ps2-title-id=" + serial + "\n";
-		// (AI-assisted) Cheats: the emulator loads <path-patches>/<title id>_config.lua, as the
-		// PS2 Classics do from /app0/patches. Only pointed there when this game has cheats on.
-		bool cheats = false;
-		if (!serial.empty())
+		// (AI-assisted) In-game menu and cheats: a Lua title config for this game. The emulator loads
+		// <path-patches>/<title id>_config.lua, as the PS2 Classics do from /app0/patches; without a
+		// serial the title id of config-emu-ps4.txt (SLUS-99999) is the one used.
 		{
-			mkdir(CheatsDirectory, 0777);
-			const std::string lua_path = std::string(CheatsDirectory) + "/" + serial + "_config.lua";
-			if (cheats_lua.empty())
-				unlink(lua_path.c_str());
-			else if (WriteText(lua_path.c_str(), cheats_lua))
-			{
-				text += std::string("--path-patches=\"") + CheatsDirectory + "\"\n";
-				cheats = true;
-			}
+			mkdir(LuaDirectory, 0777);
+			const std::string title_id = serial.empty() ? std::string("SLUS-99999") : serial;
+			const std::string lua_path = std::string(LuaDirectory) + "/" + title_id + "_config.lua";
+			const std::string lua = "-- PPsuperIA2: menú del juego (L3 + R3) y trucos de " + title_id +
+			                        ". Se escribe al abrir el juego; no lo edites.\n" + LuaRuntime + "local groups = {\n" +
+			                        cheat_groups + "}\n" + LuaMenu;
+			if (WriteText(lua_path.c_str(), lua))
+				text += std::string("--path-patches=\"") + LuaDirectory + "\"\n";
 			else
 				ProbeLog("Main emulator: could not write %s\n", lua_path.c_str());
 		}
@@ -236,7 +459,7 @@ namespace PPEmu
 			// Combined package: main() execs the emulator once the launcher has closed.
 			s_exec_requested = true;
 			ProbeLog("Main emulator: %s serial=%s config=%s user=%s cheats=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
-				known ? "yes" : "no", user.empty() ? "no" : "yes", cheats ? "yes" : "no", BundledEboot);
+				known ? "yes" : "no", user.empty() ? "no" : "yes", cheat_groups.empty() ? "no" : "yes", BundledEboot);
 			message = "Abriendo " + name + " con PPsuperIA2...";
 			return true;
 		}

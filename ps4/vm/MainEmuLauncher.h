@@ -12,11 +12,11 @@ namespace PPEmu
 	std::string LauncherTitleId();
 	// Writes juego.txt for this image (path, serial, system language and the
 	// game's known settings) and asks the system to open the launcher.
-	// cheats_lua: the game's enabled cheats as the emulator's Lua title config
-	// (Patch::BuildMainEmulatorLua); empty = none.
+	// Also writes the game's Lua title config: the in-game menu (L3 + R3) and the
+	// enabled cheats, given as Lua table entries (Patch::BuildMainEmulatorCheats).
 	// False: message says why. True: message is the status to show meanwhile.
 	bool Launch(const std::string& image_path, const std::string& serial, const std::string& name, std::string& message,
-		const std::string& cheats_lua = {});
+		const std::string& cheat_groups = {});
 	// True when Sony's emulator is packaged beside PS4SX2 (one combined PKG,
 	// /app0/emulador/eboot.bin). Launch then asks main() to replace PS4SX2 with it.
 	bool Bundled();

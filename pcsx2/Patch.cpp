@@ -577,141 +577,7 @@ std::vector<Patch::PatchInfo> Patch::GetPatchInfo(const std::string_view serial,
 	return ret;
 }
 
-// (AI-assisted) Runs in Sony's emulator (Lua 5.3, apiRequest 1.0): getEEObject().ReadMem32/WriteMem32
-// and getEmuObject().AddVsyncHook are the calls its own title configs use. 8- and 16-bit accesses are
-// done on the aligned 32-bit word. run() follows Patch::handle_extended_t for the extended codes.
-static constexpr const char* s_main_emulator_lua_runtime = R"LUA(apiRequest(1.0)
-local ee = getEEObject()
-local emu = getEmuObject()
-local function r32(a) return ee.ReadMem32(a & 0x0FFFFFFC) & 0xFFFFFFFF end
-local function w32(a, v)
-	a = a & 0x0FFFFFFC
-	v = v & 0xFFFFFFFF
-	if r32(a) ~= v then ee.WriteMem32(a, v) end
-end
-local function r16(a) return (r32(a) >> ((a & 2) * 8)) & 0xFFFF end
-local function w16(a, v)
-	local s = (a & 2) * 8
-	w32(a, (r32(a) & ~(0xFFFF << s)) | ((v & 0xFFFF) << s))
-end
-local function r8(a) return (r32(a) >> ((a & 3) * 8)) & 0xFF end
-local function w8(a, v)
-	local s = (a & 3) * 8
-	w32(a, (r32(a) & ~(0xFF << s)) | ((v & 0xFF) << s))
-end
-local function isnull(m) return ((m & 0x0FFFFFFF) & 0x3FFFFFFC) == 0 end
-local function run(c)
-	local skip, prev, paddr, count, inc, last, null = 0, 0, 0, 0, 0, 0, false
-	local function pointer_write()
-		if last == 0 then w8(paddr, inc) elseif last == 1 then w16(paddr, inc) elseif last == 2 then w32(paddr, inc) end
-	end
-	for i = 1, #c, 3 do
-		local k, a, d = c[i], c[i + 1], c[i + 2]
-		if k == 0 then w8(a, d)
-		elseif k == 1 then w16(a, d)
-		elseif k == 2 then w32(a, d)
-		elseif skip > 0 then skip = skip - 1
-		elseif prev == 0x3040 then w32(paddr, r32(paddr) + a); prev = 0
-		elseif prev == 0x3050 then w32(paddr, r32(paddr) - a); prev = 0
-		elseif prev == 0x4000 then
-			for n = 0, count - 1 do w32(paddr + n * inc, a + d * n) end
-			prev = 0
-		elseif prev == 0x5000 then
-			for n = 0, count - 1 do w8((a + n) & 0x0FFFFFFF, r8(paddr + n)) end
-			prev = 0
-		elseif prev == 0x6000 then
-			null = false
-			count = a & 0xFFFF
-			if count == 0 then count = 1 end
-			last = (a >> 16) & 0xF
-			local m = r32(paddr)
-			if isnull(m) then null = true end
-			paddr = (m + d) & 0xFFFFFFFF
-			count = count - 1
-			if count == 0 then
-				prev = 0
-				if not null then pointer_write() end
-			else
-				prev = 0x6001
-			end
-		elseif prev == 0x6001 then
-			local m = 0
-			if not null then
-				m = r32(paddr)
-				if isnull(m) then null = true end
-			end
-			paddr = (m + a) & 0xFFFFFFFF
-			count = count - 1
-			if count == 0 then
-				prev = 0
-				if not null then pointer_write() end
-			else
-				if not null then
-					m = r32(paddr)
-					if isnull(m) then null = true end
-				else
-					m = 0
-				end
-				paddr = (m + d) & 0xFFFFFFFF
-				count = count - 1
-				if count == 0 then
-					prev = 0
-					if not null then pointer_write() end
-				end
-			end
-		else
-			local t = a >> 28
-			if t == 0 then w8(a, d); prev = 0
-			elseif t == 1 then w16(a, d); prev = 0
-			elseif t == 2 then w32(a, d); prev = 0
-			elseif t == 3 then
-				local s = a & 0xFFFF0000
-				if s == 0x30000000 then w8(d, r8(d) + (a & 0xFF)); prev = 0
-				elseif s == 0x30100000 then w8(d, r8(d) - (a & 0xFF)); prev = 0
-				elseif s == 0x30200000 then w16(d, r16(d) + (a & 0xFFFF)); prev = 0
-				elseif s == 0x30300000 then w16(d, r16(d) - (a & 0xFFFF)); prev = 0
-				elseif s == 0x30400000 then prev = 0x3040; paddr = d
-				elseif s == 0x30500000 then prev = 0x3050; paddr = d end
-			elseif t == 4 then
-				count = (d >> 16) & 0xFFFF; inc = (d & 0xFFFF) * 4; paddr = a & 0x0FFFFFFF; prev = 0x4000
-			elseif t == 5 then
-				paddr = a & 0x0FFFFFFF; count = d; prev = 0x5000
-			elseif t == 6 then
-				paddr = a & 0x0FFFFFFF; inc = d; count = 0; prev = 0x6000
-			elseif t == 7 then
-				local s = (d >> 20) & 0xF
-				if s == 0 then w8(a, r8(a) | (d & 0xFF))
-				elseif s == 1 then w16(a, r16(a) | (d & 0xFFFF))
-				elseif s == 2 then w8(a, r8(a) & (d & 0xFF))
-				elseif s == 3 then w16(a, r16(a) & (d & 0xFFFF))
-				elseif s == 4 then w8(a, r8(a) ~ (d & 0xFF))
-				elseif s == 5 then w16(a, r16(a) ~ (d & 0xFFFF)) end
-			elseif t == 0xD or t == 0xE then
-				local ca, cd = a, d
-				if t == 0xE then
-					ca = 0xD0000000 | (d & 0x0FFFFFFF)
-					cd = (a & 0xFFFF) | ((a & 0x00FF0000) << 8) | ((a & 0x0F000000) >> 8) | ((d & 0xF0000000) >> 8)
-				end
-				local size, cond = (cd >> 16) & 0xF, (cd >> 20) & 0xF
-				local m, v
-				if size == 0 then m = r16(ca); v = cd & 0xFFFF elseif size == 1 then m = r8(ca); v = cd & 0xFF end
-				if m then
-					local fail = (cond == 0 and m ~= v) or (cond == 1 and m == v) or (cond == 2 and m >= v) or
-						(cond == 3 and m <= v) or (cond == 4 and (m & v) ~= 0) or (cond == 5 and (m & v) == 0) or
-						(cond == 6 and (m | v) ~= 0) or (cond == 7 and (m | v) == 0)
-					if fail then
-						skip = (cd >> 24) & 0xFF
-						if skip == 0 then skip = 1 end
-					end
-					prev = 0
-				end
-			end
-		end
-	end
-end
-)LUA";
-
-std::string Patch::BuildMainEmulatorLua(const std::string_view serial, u32 crc, const std::vector<std::string>& cheats,
+std::string Patch::BuildMainEmulatorCheats(const std::string_view serial, u32 crc, const std::vector<std::string>& cheats,
 	const std::vector<std::string>& patches, u32* groups)
 {
 	*groups = 0;
@@ -769,17 +635,9 @@ std::string Patch::BuildMainEmulatorLua(const std::string_view serial, u32 crc, 
 			(*groups)++;
 		}
 	}
-	if (tables.empty())
-		return {};
-	return fmt::format("-- PPsuperIA2: trucos activados para {} / {:08X} (se escribe al abrir el juego; no lo edites)\n{}"
-		"local groups = {{\n{}}}\n"
-		"emu.AddVsyncHook(function()\n"
-		"\tfor _, g in ipairs(groups) do\n"
-		"\t\tif pcall then pcall(run, g) else run(g) end\n"
-		"\tend\n"
-		"end)\n",
-		serial, crc, s_main_emulator_lua_runtime, tables);
+	return tables;
 }
+
 
 std::string Patch::GetPnachFilename(const std::string_view serial, u32 crc, bool cheats)
 {
