@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.IO.MemoryMappedFiles;
 using System.Linq;
 using System.Net.Sockets;
@@ -200,7 +201,7 @@ namespace CrearPPsuperIA2
 			try
 			{
 				var outer = new PfsReader(va, pkg.Header.pfs_flags, ekpfs);
-				inner = new PfsReader(new PFSCReader(outer.GetFile("pfs_image.dat").GetView()));
+				inner = new PfsReader(new FullPfscReader(outer.GetFile("pfs_image.dat").GetView()));
 			}
 			catch (Exception)
 			{
@@ -224,9 +225,112 @@ namespace CrearPPsuperIA2
 				}
 				string path = Path.Combine(target, name.Replace('/', Path.DirectorySeparatorChar));
 				Directory.CreateDirectory(Path.GetDirectoryName(path));
-				file.Save(path, true);
+				SaveFile(file, path);
 			}
 			Step($"Emulador extraído ({wanted.Count} archivos).", ConsoleColor.Green);
+		}
+
+		// (AI-assisted) Writes a file of the game's PFS image. LibOrbisPkg's File.Save stops a
+		// compressed file at its compressed size; this writes all of it.
+		static void SaveFile(PfsReader.File file, string path)
+		{
+			IMemoryReader view = file.GetView();
+			if (file.size != file.compressed_size)
+				view = new FullPfscReader(view);
+			using var output = File.Create(path);
+			byte[] buffer = new byte[0x10000];
+			for (long position = 0; position < file.size;)
+			{
+				int count = (int)Math.Min(buffer.Length, file.size - position);
+				view.Read(position, buffer, 0, count);
+				output.Write(buffer, 0, count);
+				position += count;
+			}
+		}
+
+		// (AI-assisted) PFSC reader (compressed PFS image) that inflates every block completely.
+		// LibOrbisPkg's PFSCReader calls DeflateStream.Read once per block; since .NET 6 that call can
+		// return part of the block, so the rest stayed zero: Primal's PS2 BIOS came out damaged and the
+		// emulator closed when opening any game (CE-34878-0).
+		sealed class FullPfscReader : IMemoryReader
+		{
+			readonly IMemoryReader m_source;
+			readonly int m_blockSize;
+			readonly long m_length;
+			readonly long[] m_offsets;
+			readonly byte[] m_block;
+			long m_loaded = -1;
+
+			public FullPfscReader(IMemoryReader source)
+			{
+				m_source = source;
+				byte[] header = new byte[0x30];
+				source.Read(0, header, 0, header.Length);
+				if (BitConverter.ToInt32(header, 0) != 0x43534650)
+					throw new InvalidDataException("no es una imagen PFSC");
+				m_blockSize = BitConverter.ToInt32(header, 0x0C);
+				long blockSize = BitConverter.ToInt64(header, 0x10);
+				long table = BitConverter.ToInt64(header, 0x18);
+				m_length = BitConverter.ToInt64(header, 0x28);
+				if (m_blockSize <= 0 || blockSize != m_blockSize)
+					throw new InvalidDataException("imagen PFSC con un tamaño de bloque no válido");
+				int blocks = (int)(m_length / blockSize);
+				byte[] raw = new byte[(blocks + 1) * 8];
+				source.Read(table, raw, 0, raw.Length);
+				m_offsets = new long[blocks + 1];
+				for (int i = 0; i <= blocks; i++)
+					m_offsets[i] = BitConverter.ToInt64(raw, i * 8);
+				m_block = new byte[m_blockSize];
+			}
+
+			void Load(long index)
+			{
+				if (index == m_loaded)
+					return;
+				if (index < 0 || index + 1 >= m_offsets.Length)
+					throw new InvalidDataException("lectura fuera de la imagen PFSC");
+				long start = m_offsets[index];
+				long size = m_offsets[index + 1] - start;
+				if (size == m_blockSize)
+				{
+					m_source.Read(start, m_block, 0, m_blockSize);
+				}
+				else if (size > m_blockSize)
+				{
+					Array.Clear(m_block, 0, m_blockSize);
+				}
+				else
+				{
+					byte[] packed = new byte[size - 2];
+					m_source.Read(start + 2, packed, 0, packed.Length);
+					using var inflater = new DeflateStream(new MemoryStream(packed), CompressionMode.Decompress);
+					int done = 0;
+					int read;
+					while (done < m_blockSize && (read = inflater.Read(m_block, done, m_blockSize - done)) > 0)
+						done += read;
+					Array.Clear(m_block, done, m_blockSize - done);
+				}
+				m_loaded = index;
+			}
+
+			public void Read(long position, byte[] buffer, int offset, int count)
+			{
+				if (position < 0 || position + count > m_length)
+					throw new InvalidDataException("lectura fuera de la imagen PFSC");
+				while (count > 0)
+				{
+					long index = position / m_blockSize;
+					int inside = (int)(position - index * m_blockSize);
+					int chunk = Math.Min(count, m_blockSize - inside);
+					Load(index);
+					Buffer.BlockCopy(m_block, inside, buffer, offset, chunk);
+					position += chunk;
+					offset += chunk;
+					count -= chunk;
+				}
+			}
+
+			public void Dispose() => m_source.Dispose();
 		}
 
 		static string ReadPfsText(PfsReader pfs, string name)
@@ -237,7 +341,7 @@ namespace CrearPPsuperIA2
 			string tmp = Path.GetTempFileName();
 			try
 			{
-				file.Save(tmp, true);
+				SaveFile(file, tmp);
 				return File.ReadAllText(tmp);
 			}
 			finally { File.Delete(tmp); }
