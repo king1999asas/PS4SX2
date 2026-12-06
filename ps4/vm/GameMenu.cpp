@@ -3044,8 +3044,8 @@ namespace PS4GameMenu
 		}
 		else if (is_game || current.path == BiosEntryPath)
 		{
-			// Main action as a red pill under the details.
-			const char* label = "Jugar";
+			// Main action as a red pill under the details (in Ajustes a game card opens its settings).
+			const char* label = settings_view ? "Ajustar juego" : "Jugar";
 			const float w = text_width(22, label) + glyph_width(GlyphCross) + 70;
 			fill(960 - w * 0.5f, 900, w, 54, accent, 27);
 			draw_glyph(GlyphCross, 960 - w * 0.5f + 24, 927, 1.0f, true);
