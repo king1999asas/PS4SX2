@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: false
+      release_tag:
+        description: Attach PPsuperIA2-Kit.zip to this existing (draft) release, e.g. ppsuperia2-v1.0
+        required: false
+        type: string
+        default: ''
   push:
     branches: [main, claude/guardado-trucos-20261127]
     paths-ignore:
@@ -221,6 +226,8 @@ jobs:
     name: PPsuperIA2 kit
     needs: package
     runs-on: windows-2022
+    permissions:
+      contents: write
     defaults:
       run:
         shell: pwsh
@@ -286,3 +293,14 @@ jobs:
           path: kit
           if-no-files-found: error
           retention-days: 30
+
+      - name: Attach the kit to the release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          Compress-Archive -Path kit/PPsuperIA2 -DestinationPath PPsuperIA2-Kit.zip -CompressionLevel Optimal
+          gh release upload "$env:RELEASE_TAG" PPsuperIA2-Kit.zip --clobber -R "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw "release upload failed ($LASTEXITCODE)" }
+          "Kit adjuntado a la release $env:RELEASE_TAG" >> $env:GITHUB_STEP_SUMMARY

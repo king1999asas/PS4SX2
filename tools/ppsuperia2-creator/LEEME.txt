@@ -20,9 +20,19 @@ CREAR EL PKG (una sola vez)
 
 JUGAR
 1. Abre PPsuperIA2 en la PS4.
-2. Ajustes > Carpeta de juegos: elige el USB o la carpeta con tus ISO > "Usar esta carpeta".
+2. Pestaña Ajustes (L1/R1 cambian de pestaña) > Carpeta de juegos: elige el USB o la
+   carpeta con tus ISO > "Usar esta carpeta".
 3. Ajustes > Emulador de PS2: PPsuperIA2.
-4. Biblioteca > elige el juego > X.
+4. Biblioteca > elige el juego con Izquierda/Derecha > X.
+
+DURANTE EL JUEGO (emulador PPsuperIA2)
+- L3 + R3 abre el menú del juego: formato de imagen 16:9 o 4:3, velocidad (normal,
+  rápida o máxima) y trucos. El juego sigue en marcha mientras lo ves.
+- Para volver a la biblioteca: botón PS > cierra la aplicación > ábrela otra vez.
+
+TRUCOS
+- En la Biblioteca, sobre el juego, pulsa OPTIONS > Trucos. Los que actives valen
+  con los dos emuladores (PPsuperIA2 y PCSX2).
 
 MÁS
 - Cada juego usa solo sus ajustes conocidos. Para añadir los tuyos, crea en la PS4
