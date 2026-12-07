@@ -3,6 +3,7 @@
 // this project: it lives only in the launcher package the user builds locally.
 #include "MainEmuLauncher.h"
 #include "MainEmuConfigs.h"
+#include "SessionLogs.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -467,10 +468,11 @@ emu.AddVsyncHook(function() pcall(frame) end)
 				ProbeLog("Main emulator: could not write %s\n", lua_path.c_str());
 		}
 		text += std::string("--ps2-lang=") + LanguageName() + "\n";
-		// The emulator's own log only when asked for (/data/PPsuperIA2/vm-emulador-log):
-		// writing it while a game streams from disc can cause hitches.
+		// Older installations may already have full diagnostics enabled without the
+		// main emulator's dedicated log marker. Honor both at launch.
 		text += "--path-emulog=\"/data/PPsuperIA2/emulador\"\n";
-		text += access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0 ? "--emulog-file=1\n" : "--emulog-file=0\n";
+		const bool log_emulator = PS4SessionLogs::FullDiagnostics() || access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0;
+		text += log_emulator ? "--emulog-file=1\n" : "--emulog-file=0\n";
 		const char* known = serial.empty() ? nullptr : KnownConfig(serial);
 		if (known)
 			text += std::string("# Ajustes conocidos para ") + serial + "\n" + known;
