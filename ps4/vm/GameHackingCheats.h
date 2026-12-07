@@ -299,9 +299,9 @@ namespace PS4GameHacking
 				result.dropped++;
 				continue;
 			}
-			// The same codes under the same name twice (one per device format): keep one.
+			// The same codes twice (one per device format, or the same code under another name): keep one.
 			if (std::any_of(written.begin(), written.end(), [&](const Section* other) {
-					return other->name == section.name && other->lines == section.lines;
+					return other->lines == section.lines;
 				}))
 				continue;
 			std::string name = section.name;
