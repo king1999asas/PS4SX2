@@ -395,15 +395,12 @@ local function input()
 		return
 	end
 	if not M.open or pressed == 0 then return end
-	if (pressed & B_UP) ~= 0 then M.sel = (M.sel - 2) % 5 + 1
-	elseif (pressed & B_DOWN) ~= 0 then M.sel = M.sel % 5 + 1
+	if (pressed & B_UP) ~= 0 then M.sel = (M.sel - 2) % 4 + 1
+	elseif (pressed & B_DOWN) ~= 0 then M.sel = M.sel % 4 + 1
 	elseif (pressed & B_LEFT) ~= 0 then change(M.sel, -1)
 	elseif (pressed & B_RIGHT) ~= 0 then change(M.sel, 1)
 	elseif (pressed & B_CROSS) ~= 0 then
 		if M.sel == 1 then M.open = false
-		elseif M.sel == 5 then
-			-- Sin salida desde aquí: el emulador no permite volver a la biblioteca desde Lua (ver PS4 > Cerrar aplicación).
-			M.open = false
 		else change(M.sel, 1) end
 	elseif (pressed & B_CIRCLE) ~= 0 then M.open = false end
 	M.dirty = true
