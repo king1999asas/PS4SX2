@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cerrno>
-#include <fcntl.h>
 #include <cstring>
 #include <dirent.h>
 #include <string>
@@ -39,6 +38,7 @@ namespace PPEmu
 	namespace
 	{
 		constexpr const char* LauncherDirectory = "/data/PPsuperIA2/emulador";
+		constexpr const char* AlternateLogDirectory = "/data/PPsuperIA2/emulador/registro-nativo";
 		constexpr const char* GameFile = "/data/PPsuperIA2/emulador/juego.txt";
 		// (AI-assisted) Lua title configs (SERIAL_config.lua): in-game menu and enabled cheats.
 		constexpr const char* LuaDirectory = "/data/PPsuperIA2/emulador/lua";
@@ -162,23 +162,42 @@ namespace PPEmu
 			return true;
 		}
 
-		std::string PrepareTraceDirectory(std::string id)
+		bool EnsureLogDirectory(const std::string& path)
+		{
+			if (mkdir(path.c_str(), 0755) == 0 || errno == EEXIST)
+				return true;
+			ProbeLog("Main emulator: cannot create log directory %s (errno %d)\n", path.c_str(), errno);
+			return false;
+		}
+
+		std::string PrepareTraceDirectory(std::string id, std::string& log_root)
 		{
 			if (!IsDiscId(id))
 				return {};
 			for (char& c : id)
 				if (c >= 'A' && c <= 'Z')
 					c += 'a' - 'A';
-			const std::string dir = std::string(LauncherDirectory) + "/" + id;
-			if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST)
-				return {};
-			const std::string native_log = dir + "/emulog_" + id + ".txt";
-			const int fd = open(native_log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-			if (fd >= 0)
-				close(fd);
-			else
-				ProbeLog("Main emulator: could not prepare %s (errno %d)\n", native_log.c_str(), errno);
-			return dir;
+
+			std::string activity_dir;
+			for (const char* root : {LauncherDirectory, AlternateLogDirectory})
+			{
+				const std::string dir = std::string(root) + "/" + id;
+				if (!EnsureLogDirectory(root) || !EnsureLogDirectory(dir))
+					continue;
+				if (activity_dir.empty())
+					activity_dir = dir;
+				const std::string path = dir + "/emulog_" + id + ".txt";
+				FILE* file = std::fopen(path.c_str(), "ab");
+				if (file && std::fclose(file) == 0)
+				{
+					log_root = root;
+					ProbeLog("Main emulator: prepared native log %s\n", path.c_str());
+					return dir;
+				}
+				ProbeLog("Main emulator: cannot append to %s (errno %d)\n", path.c_str(), errno);
+			}
+			// Lua can sometimes write actividad.txt even when native log preparation fails.
+			return activity_dir;
 		}
 
 		bool CopyFile(const std::string& from, const std::string& to)
@@ -532,6 +551,7 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		text += "--image-disc1=\"" + image_path + "\"\n";
 		if (!serial.empty())
 			text += "--ps2-title-id=" + serial + "\n";
+		std::string log_root = LauncherDirectory;
 		const bool log_emulator = PS4SessionLogs::FullDiagnostics() || access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0;
 		// (AI-assisted) In-game menu and cheats: a Lua title config for this game. The emulator loads
 		// <path-patches>/<title id>_config.lua, as the PS2 Classics do from /app0/patches; without a
@@ -540,7 +560,7 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			mkdir(LuaDirectory, 0777);
 			const std::string title_id = serial.empty() ? std::string("SLUS-99999") : serial;
 			const std::string lua_path = std::string(LuaDirectory) + "/" + title_id + "_config.lua";
-			const std::string dir = log_emulator ? PrepareTraceDirectory(title_id) : std::string();
+			const std::string dir = log_emulator ? PrepareTraceDirectory(title_id, log_root) : std::string();
 			const std::string diagnostics = dir.empty() ? "local trace_tick\n" :
 				"local trace_path = '" + dir + "/actividad.txt'\n" + LuaDiagnostics;
 			const std::string lua = "-- PPsuperIA2: menú del juego (L3 + R3) y trucos de " + title_id +
@@ -554,7 +574,7 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		text += std::string("--ps2-lang=") + LanguageName() + "\n";
 		// Older installations may already have full diagnostics enabled without the
 		// main emulator's dedicated log marker. Honor both at launch.
-		text += "--path-emulog=\"/data/PPsuperIA2/emulador\"\n";
+		text += "--path-emulog=\"" + log_root + "\"\n";
 		text += log_emulator ? "--emulog-file=1\n" : "--emulog-file=0\n";
 		const char* known = serial.empty() ? nullptr : KnownConfig(serial);
 		if (known)
@@ -612,24 +632,11 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		return true;
 	}
 
-	void ExportLogs()
+	static unsigned ExportLogDirectory(const std::string& root, const std::string& target)
 	{
-		DIR* source = opendir(LauncherDirectory);
+		DIR* source = opendir(root.c_str());
 		if (!source)
-			return;
-		std::string target;
-		for (int i = 0; i < 8 && target.empty(); ++i)
-		{
-			const std::string logs = "/mnt/usb" + std::to_string(i) + "/logs";
-			struct stat info{};
-			if (stat(logs.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && access(logs.c_str(), W_OK) == 0)
-				target = logs + "/emulador";
-		}
-		if (target.empty())
-		{
-			closedir(source);
-			return;
-		}
+			return 0;
 		mkdir(target.c_str(), 0777);
 		unsigned copied = 0;
 		while (dirent* entry = readdir(source))
@@ -637,7 +644,7 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			const std::string name(entry->d_name);
 			if (IsDiscId(name))
 			{
-				const std::string from = std::string(LauncherDirectory) + "/" + name;
+				const std::string from = root + "/" + name;
 				DIR* game = opendir(from.c_str());
 				if (!game)
 					continue;
@@ -655,10 +662,27 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			}
 			if (name.size() < 5 || name.compare(name.size() - 4, 4, ".txt") != 0)
 				continue;
-			if (CopyFile(std::string(LauncherDirectory) + "/" + name, target + "/" + name))
+			if (CopyFile(root + "/" + name, target + "/" + name))
 				++copied;
 		}
 		closedir(source);
+		return copied;
+	}
+
+	void ExportLogs()
+	{
+		std::string target;
+		for (int i = 0; i < 8 && target.empty(); ++i)
+		{
+			const std::string logs = "/mnt/usb" + std::to_string(i) + "/logs";
+			struct stat info{};
+			if (stat(logs.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && access(logs.c_str(), W_OK) == 0)
+				target = logs + "/emulador";
+		}
+		if (target.empty())
+			return;
+		unsigned copied = ExportLogDirectory(LauncherDirectory, target);
+		copied += ExportLogDirectory(AlternateLogDirectory, target + "/registro-nativo");
 		ProbeLog("Main emulator: copied %u log/config files to %s\n", copied, target.c_str());
 	}
 } // namespace PPEmu
