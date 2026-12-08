@@ -346,22 +346,42 @@ end
 		// A separate progress trace for builds which do not emit a native emulog.
 		constexpr const char* LuaDiagnostics = R"LUA(local trace_tick
 do
-	local frames, buttons = 0, 0
-	local function record(label)
-		local pc_ok, pc = pcall(ee.GetPc)
+	local frames, buttons, previous = 0, 0, 0
+	local last_action
+	local function hexreg(reader, ...)
+		local ok, value = pcall(reader, ...)
+		if ok and math.type(value) == "integer" then
+			return string.format("%08x", value & 0xffffffff)
+		end
+		return "?"
+	end
+	local function record(label, pressed)
+		local line = string.format("%s vsync=%d ee_pc=%s ee_ra=%s ee_sp=%s pad_or=%04x pressed=%04x\n",
+			label, frames, hexreg(ee.GetPc), hexreg(ee.GetGpr, 31), hexreg(ee.GetGpr, 29), buttons, pressed)
 		local f = io.open(trace_path, "a")
 		if f then
-			f:write(string.format("%s vsync=%d ee_pc=%s pad_or=%04x\n", label, frames,
-				pc_ok and type(pc) == "number" and string.format("%08x", pc) or "?", buttons))
+			f:write(line)
 			f:close()
 		end
-		buttons = 0
 	end
-	pcall(record, "inicio")
+	pcall(record, "inicio", 0)
 	trace_tick = function(pad)
 		frames = frames + 1
 		buttons = buttons | pad
-		if frames == 1 or frames % 60 == 0 then pcall(record, "actividad") end
+		local pressed = pad & ~previous & 0xf000
+		previous = pad
+		if pressed ~= 0 then
+			last_action = frames
+			pcall(record, "pulsacion", pressed)
+		elseif last_action then
+			local age = frames - last_action
+			if age == 1 or age == 4 or age == 16 then pcall(record, "despues", 0) end
+			if age >= 16 then last_action = nil end
+		end
+		if frames == 1 or frames % 60 == 0 then
+			pcall(record, "actividad", 0)
+			buttons = 0
+		end
 	end
 end
 )LUA";
