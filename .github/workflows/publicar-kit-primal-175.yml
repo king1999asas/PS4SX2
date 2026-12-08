@@ -1,0 +1,28 @@
+name: Publicar kit Primal 175
+on:
+  push:
+    branches: [publicar-kit-primal-175]
+    paths: [.github/workflows/publicar-kit-primal-175.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KIT: PPsuperIA2-Kit-Primal-175.zip
+      TAG: kit-primal-175
+      DIGEST: 1797f74ebaa0cdc76c93dc2f0d3057c3f979e3e5f14230566c543b0f290ee5e4
+    steps:
+      - name: Verificar el ZIP original y publicar el generador
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16174870117/zip" > "$KIT"
+          echo "$DIGEST  $KIT" | sha256sum --check
+          unzip -tq "$KIT"
+          unzip -Z1 "$KIT" | grep -Fx 'PPsuperIA2/Crear PPsuperIA2.exe'
+          gh release create "$TAG" "$KIT" --target cb7c3a98551ecd4ea92f43411b107f0e1a4767e9 --latest=false --title 'PPsuperIA2 · Kit Primal 175' --notes 'Extrae todo el ZIP en Windows. Abre Crear PPsuperIA2.exe y selecciona tu PKG de Primal para generar el paquete de la build 175.'
+          gh release download "$TAG" --pattern "$KIT" --dir comprobacion
+          echo "$DIGEST  comprobacion/$KIT" | sha256sum --check
