@@ -1,0 +1,42 @@
+name: Publicar kit Primal 176
+on:
+  push:
+    branches: [publicar-kit-primal-176]
+    paths: [.github/workflows/publicar-kit-primal-176.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: '48091583282'
+      SHA: '899ace96092d2e2c7529c619572b0005bf05db2b'
+      KIT: PPsuperIA2-Kit-Primal-176.zip
+      TAG: kit-primal-176
+    steps:
+      - name: Esperar la build y verificar el kit de Primal antes y después de publicarlo
+        run: |
+          set -euo pipefail
+          while true; do
+            run=$(gh api "repos/$GH_REPO/actions/runs/$RUN")
+            test "$(jq -r .head_sha <<< "$run")" = "$SHA"
+            if [[ "$(jq -r .status <<< "$run")" == completed ]]; then
+              test "$(jq -r .conclusion <<< "$run")" = success
+              break
+            fi
+            sleep 20
+          done
+          artifact=$(gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" --jq '.artifacts[] | select(.name=="PPsuperIA2-Kit-176" and .expired==false)')
+          id=$(jq -er .id <<< "$artifact")
+          hash=$(jq -er '.digest | sub("^sha256:";"")' <<< "$artifact")
+          gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$KIT"
+          echo "$hash  $KIT" | sha256sum --check
+          unzip -tq "$KIT"
+          unzip -Z1 "$KIT" | grep -Fx 'PPsuperIA2/Crear PPsuperIA2.exe'
+          gh release create "$TAG" "$KIT" --target "$SHA" --latest=false --title 'PPsuperIA2 · Kit Primal 176' --notes 'Extrae todo el ZIP en Windows y abre Crear PPsuperIA2.exe con tu PKG de Primal. Esta versión añade una ruta alternativa para el registro nativo cuando la ruta habitual deniega la escritura.'
+          gh release download "$TAG" --pattern "$KIT" --dir comprobacion
+          echo "$hash  comprobacion/$KIT" | sha256sum --check
