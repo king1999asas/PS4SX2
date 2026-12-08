@@ -6,6 +6,7 @@
 #include <orbis/UserService.h>
 #include <orbis/VideoOut.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <limits>
@@ -171,26 +172,37 @@ bool PS4Port::VulkanVideoOut::Create()
 
 bool PS4Port::VulkanVideoOut::WaitForFlip(OrbisKernelUseconds timeout)
 {
-	while (m_pending_flips > 0)
+	if (m_frame_count == 0)
+		return true;
+
+	// Destroy is the only caller. The queue can combine notifications, so count
+	// completed submissions by checking the tag of the last submitted flip.
+	const auto expected = static_cast<std::int64_t>(m_frame_count - 1);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(timeout);
+	OrbisVideoOutFlipStatus status{};
+	for (;;)
 	{
-		OrbisKernelEvent event{};
-		int count = 0;
-		OrbisKernelUseconds current_timeout = timeout;
-		int result;
-		// (AI-assisted) SCE_KERNEL_ERROR_EINTR: a signal (the CPU sampler's SIGPROF) ended the wait; wait again.
-		while ((result = sceKernelWaitEqueue(m_flip_queue, &event, 1, &count, &current_timeout)) == static_cast<int>(0x80020004))
+		const int result = sceVideoOutGetFlipStatus(m_handle, &status);
+		if (result != 0)
 		{
-		}
-		if (result != 0 || count != 1)
-		{
-			Log("VideoOut: flip wait failed: %#x count=%d frame=%llu pending=%u", result, count,
-				static_cast<unsigned long long>(m_frame_count), m_pending_flips);
+			Log("VideoOut: read flip status failed: %#x", result);
 			return false;
 		}
-		m_pending_flips--;
+		if (status.num != 0 && status.flipArg == expected && status.numFlipPending == 0)
+		{
+			m_pending_flips = 0;
+			m_flip_pending = false;
+			return true;
+		}
+		if (std::chrono::steady_clock::now() >= deadline)
+		{
+			Log("VideoOut: flip timeout: expected=%lld displayed=%lld count=%llu pending=%d buffer=%d",
+				static_cast<long long>(expected), static_cast<long long>(status.flipArg),
+				static_cast<unsigned long long>(status.num), status.numFlipPending, status.currentBuffer);
+			return false;
+		}
+		sceKernelUsleep(1000);
 	}
-	m_flip_pending = false;
-	return true;
 }
 
 bool PS4Port::VulkanVideoOut::Acquire()
@@ -294,6 +306,7 @@ bool PS4Port::VulkanVideoOut::Destroy()
 				Log("VideoOut: blank flip = %#x", blank_result);
 				if (blank_result == 0)
 				{
+					m_frame_count++;
 					m_pending_flips++;
 					m_flip_pending = true;
 					const bool blank_ok = WaitForFlip(100000);
@@ -342,6 +355,7 @@ bool PS4Port::VulkanVideoOut::Destroy()
 		image = {};
 	}
 	m_frame_count = 0;
+	m_pending_flips = 0;
 	m_current_index = 0;
 	m_pixel_pitch = 0;
 	m_flip_pending = false;
