@@ -6,6 +6,8 @@
 #include "SessionLogs.h"
 #include <cstdint>
 #include <cstdio>
+#include <cerrno>
+#include <fcntl.h>
 #include <cstring>
 #include <dirent.h>
 #include <string>
@@ -143,6 +145,40 @@ namespace PPEmu
 			}
 			ProbeLog("Main emulator: no launch function in libSceSystemService (module %#x)\n", static_cast<unsigned>(module));
 			return nullptr;
+		}
+
+		bool IsDiscId(const std::string& id)
+		{
+			if (id.size() != 10 || id[4] != '-')
+				return false;
+			for (size_t i = 0; i < id.size(); ++i)
+			{
+				const char c = id[i];
+				if (i < 4 && !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')))
+					return false;
+				if (i > 4 && (c < '0' || c > '9'))
+					return false;
+			}
+			return true;
+		}
+
+		std::string PrepareTraceDirectory(std::string id)
+		{
+			if (!IsDiscId(id))
+				return {};
+			for (char& c : id)
+				if (c >= 'A' && c <= 'Z')
+					c += 'a' - 'A';
+			const std::string dir = std::string(LauncherDirectory) + "/" + id;
+			if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST)
+				return {};
+			const std::string native_log = dir + "/emulog_" + id + ".txt";
+			const int fd = open(native_log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+			if (fd >= 0)
+				close(fd);
+			else
+				ProbeLog("Main emulator: could not prepare %s (errno %d)\n", native_log.c_str(), errno);
+			return dir;
 		}
 
 		bool CopyFile(const std::string& from, const std::string& to)
@@ -307,6 +343,29 @@ end
 		// Part 2 (after "local groups = {...}"): the in-game menu (L3 + R3), drawn with sprites cut
 		// from /app0/resources/ui/menu_juego.png (tools/ingame-menu/make_atlas.py has its layout).
 		// Sprite 0 carries the game picture once the menu has been opened (see show_game).
+		// A separate progress trace for builds which do not emit a native emulog.
+		constexpr const char* LuaDiagnostics = R"LUA(local trace_tick
+do
+	local frames, buttons = 0, 0
+	local function record(label)
+		local pc_ok, pc = pcall(ee.GetPc)
+		local f = io.open(trace_path, "a")
+		if f then
+			f:write(string.format("%s vsync=%d ee_pc=%s pad_or=%04x\n", label, frames,
+				pc_ok and type(pc) == "number" and string.format("%08x", pc) or "?", buttons))
+			f:close()
+		end
+		buttons = 0
+	end
+	pcall(record, "inicio")
+	trace_tick = function(pad)
+		frames = frames + 1
+		buttons = buttons | pad
+		if frames == 1 or frames % 60 == 0 then pcall(record, "actividad") end
+	end
+end
+)LUA";
+
 		constexpr const char* LuaMenu = R"LUA(local B_UP, B_DOWN, B_LEFT, B_RIGHT = 0x0010, 0x0040, 0x0080, 0x0020
 local B_CROSS, B_CIRCLE, B_L3R3 = 0x4000, 0x2000, 0x0006
 local M = {open = false, sel = 1, prev = 0, aspect = 1, speed = 1, cheats = #groups > 0, dirty = true}
@@ -408,6 +467,7 @@ local function input()
 end
 local function frame()
 	pcall(input)
+	if trace_tick then pcall(trace_tick, M.prev) end
 	if M.cheats then
 		for _, g in ipairs(groups) do pcall(run, g) end
 	end
@@ -452,6 +512,7 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		text += "--image-disc1=\"" + image_path + "\"\n";
 		if (!serial.empty())
 			text += "--ps2-title-id=" + serial + "\n";
+		const bool log_emulator = PS4SessionLogs::FullDiagnostics() || access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0;
 		// (AI-assisted) In-game menu and cheats: a Lua title config for this game. The emulator loads
 		// <path-patches>/<title id>_config.lua, as the PS2 Classics do from /app0/patches; without a
 		// serial the title id of config-emu-ps4.txt (SLUS-99999) is the one used.
@@ -459,8 +520,11 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			mkdir(LuaDirectory, 0777);
 			const std::string title_id = serial.empty() ? std::string("SLUS-99999") : serial;
 			const std::string lua_path = std::string(LuaDirectory) + "/" + title_id + "_config.lua";
+			const std::string dir = log_emulator ? PrepareTraceDirectory(title_id) : std::string();
+			const std::string diagnostics = dir.empty() ? "local trace_tick\n" :
+				"local trace_path = '" + dir + "/actividad.txt'\n" + LuaDiagnostics;
 			const std::string lua = "-- PPsuperIA2: menú del juego (L3 + R3) y trucos de " + title_id +
-			                        ". Se escribe al abrir el juego; no lo edites.\n" + LuaRuntime + "local groups = {\n" +
+			                        ". Se escribe al abrir el juego; no lo edites.\n" + LuaRuntime + diagnostics + "local groups = {\n" +
 			                        cheat_groups + "}\n" + LuaMenu;
 			if (WriteText(lua_path.c_str(), lua))
 				text += std::string("--path-patches=\"") + LuaDirectory + "\"\n";
@@ -471,7 +535,6 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		// Older installations may already have full diagnostics enabled without the
 		// main emulator's dedicated log marker. Honor both at launch.
 		text += "--path-emulog=\"/data/PPsuperIA2/emulador\"\n";
-		const bool log_emulator = PS4SessionLogs::FullDiagnostics() || access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0;
 		text += log_emulator ? "--emulog-file=1\n" : "--emulog-file=0\n";
 		const char* known = serial.empty() ? nullptr : KnownConfig(serial);
 		if (known)
@@ -552,6 +615,24 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		while (dirent* entry = readdir(source))
 		{
 			const std::string name(entry->d_name);
+			if (IsDiscId(name))
+			{
+				const std::string from = std::string(LauncherDirectory) + "/" + name;
+				DIR* game = opendir(from.c_str());
+				if (!game)
+					continue;
+				const std::string to = target + "/" + name;
+				mkdir(to.c_str(), 0777);
+				while (dirent* file = readdir(game))
+				{
+					const std::string log(file->d_name);
+					if (log.ends_with(".txt") && (log.starts_with("emulog") || log == "actividad.txt") &&
+						CopyFile(from + "/" + log, to + "/" + log))
+						++copied;
+				}
+				closedir(game);
+				continue;
+			}
 			if (name.size() < 5 || name.compare(name.size() - 4, 4, ".txt") != 0)
 				continue;
 			if (CopyFile(std::string(LauncherDirectory) + "/" + name, target + "/" + name))
