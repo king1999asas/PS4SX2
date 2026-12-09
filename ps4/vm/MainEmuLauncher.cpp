@@ -553,17 +553,27 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			text += "--ps2-title-id=" + serial + "\n";
 		std::string log_root = LauncherDirectory;
 		const bool log_emulator = PS4SessionLogs::FullDiagnostics() || access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0;
+		const bool bundled = Bundled();
+		const bool clean_strike_force = bundled && serial == "SLES-52768";
+		const std::string lua_title_id = serial.empty() ? std::string("SLUS-99999") : serial;
+		const std::string dir = log_emulator ? PrepareTraceDirectory(lua_title_id, log_root) : std::string();
+		if (clean_strike_force)
+		{
+			// Keep native logging, but do not load the kit's menu, cheats or Lua frame hook.
+			// Leave any existing Lua file, VMCs and user settings intact.
+			text += "# Strike Force: prueba Primal sin menu Lua de PPsuperIA2\n";
+			ProbeLog("Main emulator: clean Strike Force comparison (no launcher Lua)\n");
+		}
 		// (AI-assisted) In-game menu and cheats: a Lua title config for this game. The emulator loads
 		// <path-patches>/<title id>_config.lua, as the PS2 Classics do from /app0/patches; without a
 		// serial the title id of config-emu-ps4.txt (SLUS-99999) is the one used.
+		else
 		{
 			mkdir(LuaDirectory, 0777);
-			const std::string title_id = serial.empty() ? std::string("SLUS-99999") : serial;
-			const std::string lua_path = std::string(LuaDirectory) + "/" + title_id + "_config.lua";
-			const std::string dir = log_emulator ? PrepareTraceDirectory(title_id, log_root) : std::string();
+			const std::string lua_path = std::string(LuaDirectory) + "/" + lua_title_id + "_config.lua";
 			const std::string diagnostics = dir.empty() ? "local trace_tick\n" :
 				"local trace_path = '" + dir + "/actividad.txt'\n" + LuaDiagnostics;
-			const std::string lua = "-- PPsuperIA2: menú del juego (L3 + R3) y trucos de " + title_id +
+			const std::string lua = "-- PPsuperIA2: menú del juego (L3 + R3) y trucos de " + lua_title_id +
 			                        ". Se escribe al abrir el juego; no lo edites.\n" + LuaRuntime + diagnostics + "local groups = {\n" +
 			                        cheat_groups + "}\n" + LuaMenu;
 			if (WriteText(lua_path.c_str(), lua))
@@ -589,7 +599,7 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			ProbeLog("Main emulator: could not write %s\n", GameFile);
 			return false;
 		}
-		if (Bundled())
+		if (bundled)
 		{
 			// Combined package: main() execs the emulator once the launcher has closed.
 			s_exec_requested = true;

@@ -14,7 +14,7 @@ on:
         type: string
         default: ''
   push:
-    branches: [main, claude/guardado-trucos-20261127]
+    branches: [main, claude/guardado-trucos-20261127, prueba-primal-strike-force-177]
     paths-ignore:
       - 'MD/**'
       - '**/*.md'
@@ -304,3 +304,20 @@ jobs:
           gh release upload "$env:RELEASE_TAG" PPsuperIA2-Kit.zip --clobber -R "$env:GITHUB_REPOSITORY"
           if ($LASTEXITCODE -ne 0) { throw "release upload failed ($LASTEXITCODE)" }
           "Kit adjuntado a la release $env:RELEASE_TAG" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Publish the Strike Force test kit
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/prueba-primal-strike-force-177' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = 'PPsuperIA2-Kit-Primal-177-Strike-Force.zip'
+          Compress-Archive -Path kit/PPsuperIA2 -DestinationPath $zip -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          try {
+            if (-not (@($archive.Entries | Where-Object { $_.FullName.Replace([char]92,[char]47) -eq 'PPsuperIA2/Crear PPsuperIA2.exe' }).Count)) {
+              throw "El kit no contiene el generador de PPsuperIA2"
+            }
+          } finally { $archive.Dispose() }
+          gh release create kit-primal-177-strike-force "$zip" --target "$env:GITHUB_SHA" --prerelease --latest=false --title 'PPsuperIA2 / Primal 177 / prueba Strike Force' --notes 'Extrae todo el ZIP y usa Crear PPsuperIA2.exe con tu propio PKG de Primal. SLES-52768 se inicia con el mismo motor y sin el menu Lua de PPsuperIA2. El registro nativo y las partidas guardadas siguen disponibles. No es una correccion confirmada del CE-34878-0.'
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo publicar el kit ($LASTEXITCODE)" }
