@@ -20,6 +20,8 @@ namespace PPEmu
 	// True when Sony's emulator is packaged beside PS4SX2 (one combined PKG,
 	// /app0/emulador/eboot.bin). Launch then asks main() to replace PS4SX2 with it.
 	bool Bundled();
+	// The bundled Strike Force test runs without the Lua menu or cheats.
+	bool UsesTitleLua(const std::string& serial);
 	bool ExecRequested();
 	const char* ExecPath();
 	// Copies the main emulator's logs (/data/PPsuperIA2/emulador/*.txt) to logs/emulador
