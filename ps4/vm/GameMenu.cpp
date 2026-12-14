@@ -904,7 +904,7 @@ namespace PS4GameMenu
 		}
 		std::string CheatSearchedMarker(const CheatGame& game)
 		{
-			return std::string(CheatsDirectory) + "/.searched-" + CheatFileStem(game);
+			return std::string(CheatsDirectory) + "/.found-" + CheatFileStem(game);
 		}
 		std::vector<std::string> LoadEnabledCheats(const std::string& serial)
 		{
@@ -924,22 +924,12 @@ namespace PS4GameMenu
 			}
 			return enabled;
 		}
-		void SaveEnabledCheats(const std::string& serial, const std::vector<std::string>& enabled)
+		bool SaveEnabledCheats(const std::string& serial, const std::vector<std::string>& enabled)
 		{
 			if (serial.empty())
-				return;
+				return false;
 			mkdir(GameSettingsDirectory, 0777);
-			if (enabled.empty())
-			{
-				std::remove(CheatListPath(serial).c_str());
-				return;
-			}
-			if (FILE* file = std::fopen(CheatListPath(serial).c_str(), "wb"))
-			{
-				for (const std::string& value : enabled)
-					std::fprintf(file, "%s\n", value.c_str());
-				std::fclose(file);
-			}
+			return SavePathList(CheatListPath(serial).c_str(), enabled);
 		}
 
 		// One-time fix of the saved settings ("settings v2"). The old Máximo
@@ -1093,7 +1083,8 @@ namespace PS4GameMenu
 					if (std::find(enabled.begin(), enabled.end(), key) == enabled.end())
 					{
 						enabled.push_back(key);
-						SaveEnabledCheats(patch.serial, enabled);
+						if (!SaveEnabledCheats(patch.serial, enabled))
+							continue;
 					}
 					SetMarker(patch.enabled_marker, true);
 					ProbeLog("Bundled patch enabled for %s: %s\n", patch.serial, patch.name);
@@ -1134,7 +1125,10 @@ namespace PS4GameMenu
 			Item search{searching ? "Buscando trucos en internet..." : "Buscar trucos en internet", CheatSearchPath, {}, false};
 			search.detail = searching ? "Buscando..." : "X: buscar";
 			search.help = "Busca trucos y mejoras para " + game.serial + " / " + CrcText(game.crc) +
-			              " en las bases de datos públicas de PCSX2 y en gamehacking.org. Los que actives valen con PCSX2 y con el emulador PPsuperIA2.";
+			              " en las bases de datos públicas de PCSX2 y en gamehacking.org.";
+			const bool without_lua = Marker("vm-use-ppsuperia2") && !PPEmu::UsesTitleLua(game.serial);
+			if (without_lua)
+				search.help += " Esta prueba de Strike Force arranca sin menú Lua ni trucos.";
 			items.push_back(std::move(search));
 			const std::vector<std::string> enabled = LoadEnabledCheats(game.serial);
 			for (size_t i = 0; i < entries.size(); ++i)
@@ -1142,8 +1136,9 @@ namespace PS4GameMenu
 				const CheatEntry& entry = entries[i];
 				const bool on = std::find(enabled.begin(), enabled.end(), CheatKey(entry)) != enabled.end();
 				Item item{entry.name, std::string(CheatPrefix) + std::to_string(i), {}, false};
-				item.detail = on ? "Activado" : "Desactivado";
-				item.help = std::string(entry.patch ? "Mejora. " : "Truco. ") + entry.help;
+				item.detail = on ? (without_lua ? "Guardado" : "Activado") : "Desactivado";
+				item.help = without_lua ? "La prueba de Strike Force no aplica trucos ni mejoras Lua." :
+					std::string(entry.patch ? "Mejora. " : "Truco. ") + entry.help;
 				items.push_back(std::move(item));
 			}
 			return items;
@@ -1220,11 +1215,16 @@ namespace PS4GameMenu
 					mkdir(directory, 0777);
 					// "_internet" keeps the user's own SERIAL_CRC.pnach untouched; PCSX2 loads both.
 					const std::string path = std::string(directory) + "/" + CheatFileStem(m_game) + "_internet.pnach";
-					if (FILE* file = std::fopen(path.c_str(), "wb"))
+					const std::string temp = path + ".tmp";
+					if (FILE* file = std::fopen(temp.c_str(), "wb"))
 					{
-						std::fprintf(file, "// Descargado automáticamente por PPsuperIA2 de:\n// %s\n\n", url.c_str());
-						std::fwrite(text.data(), 1, text.size(), file);
-						std::fclose(file);
+						const bool ok = std::fprintf(file, "// Descargado por PPsuperIA2 de:\n// %s\n\n", url.c_str()) >= 0 &&
+							std::fwrite(text.data(), 1, text.size(), file) == text.size();
+						if (std::fclose(file) != 0 || !ok || std::rename(temp.c_str(), path.c_str()) != 0)
+						{
+							std::remove(temp.c_str());
+							return false;
+						}
 						ProbeLog("Cheats: saved %s (%zu bytes) from %s\n", path.c_str(), text.size(), url.c_str());
 						return true;
 					}
@@ -1277,14 +1277,19 @@ namespace PS4GameMenu
 					return false;
 				mkdir(CheatsDirectory, 0777);
 				const std::string path = std::string(CheatsDirectory) + "/" + CheatFileStem(m_game) + "_gamehacking.pnach";
-				FILE* file = std::fopen(path.c_str(), "wb");
+				const std::string temp = path + ".tmp";
+				FILE* file = std::fopen(temp.c_str(), "wb");
 				if (!file)
 					return false;
-				std::fprintf(file, "// Descargado automáticamente por PPsuperIA2 de gamehacking.org (juego %u).\n"
-				                   "// Solo códigos completos; se quitaron %u mal convertidos o códigos maestros.\n",
-					entry->game_id, clean.dropped);
-				std::fwrite(clean.pnach.data(), 1, clean.pnach.size(), file);
-				std::fclose(file);
+				const bool ok = std::fprintf(file, "// Descargado por PPsuperIA2 de gamehacking.org (juego %u).\n"
+					"// Solo códigos completos. Se quitaron %u mal convertidos o códigos maestros.\n",
+					entry->game_id, clean.dropped) >= 0 &&
+					std::fwrite(clean.pnach.data(), 1, clean.pnach.size(), file) == clean.pnach.size();
+				if (std::fclose(file) != 0 || !ok || std::rename(temp.c_str(), path.c_str()) != 0)
+				{
+					std::remove(temp.c_str());
+					return false;
+				}
 				ProbeLog("Cheats: saved %s (%zu bytes)\n", path.c_str(), clean.pnach.size());
 				return true;
 			}
@@ -1295,7 +1300,7 @@ namespace PS4GameMenu
 				if (!m_cancel.load() && FetchGameHacking())
 					m_found_cheats = true;
 				m_found_patches = Fetch(PatchSources, std::size(PatchSources), PatchesDirectory);
-				if (m_cancel.load())
+				if (m_cancel.load() || (!m_found_cheats && !m_found_patches))
 					return;
 				mkdir(CheatsDirectory, 0777);
 				if (FILE* file = std::fopen(CheatSearchedMarker(m_game).c_str(), "wb"))
@@ -2190,10 +2195,13 @@ namespace PS4GameMenu
 								enabled.push_back(key);
 							else
 								enabled.erase(found);
-							SaveEnabledCheats(cheat_game.serial, enabled);
-							status = cheat_entries[index].name + (on ? ": activado." : ": desactivado.") +
-							         " Se aplica al iniciar el juego.";
-							ProbeLog("Cheats: %s %s -> %d\n", cheat_game.serial.c_str(), key.c_str(), on ? 1 : 0);
+							if (!SaveEnabledCheats(cheat_game.serial, enabled))
+								status = "No se pudieron guardar los trucos. Comprueba el almacenamiento.";
+							else if (Marker("vm-use-ppsuperia2") && !PPEmu::UsesTitleLua(cheat_game.serial))
+								status = "Selección guardada. Esta prueba de Strike Force arranca sin trucos.";
+							else
+								status = cheat_entries[index].name + (on ? ": activado." : ": desactivado.") +
+									" Se aplica al iniciar el juego.";
 						}
 					}
 					refresh_cheats(true);
@@ -2303,7 +2311,7 @@ namespace PS4GameMenu
 						for (const std::string& key : LoadEnabledCheats(items[selected].serial))
 							(key[0] == 'C' ? cheat_names : patch_names).push_back(key.substr(2));
 						u32 cheat_groups = 0;
-						const std::string cheats_lua = items[selected].serial.empty() ? std::string() :
+						const std::string cheats_lua = items[selected].serial.empty() || !PPEmu::UsesTitleLua(items[selected].serial) ? std::string() :
 							Patch::BuildMainEmulatorCheats(items[selected].serial, items[selected].crc, cheat_names, patch_names, &cheat_groups);
 						std::string message;
 						if (PPEmu::Launch(path, items[selected].serial, items[selected].name, message, cheats_lua))
