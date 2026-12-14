@@ -74,10 +74,7 @@ namespace PPEmu
 			bool ok = std::fwrite(text.data(), 1, text.size(), file) == text.size();
 			ok = std::fclose(file) == 0 && ok;
 			if (ok)
-			{
-				std::remove(path);
 				ok = std::rename(temporary.c_str(), path) == 0;
-			}
 			if (!ok)
 				std::remove(temporary.c_str());
 			return ok;
@@ -533,6 +530,11 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		return access(BundledEboot, F_OK) == 0;
 	}
 
+	bool UsesTitleLua(const std::string& serial)
+	{
+		return serial != "SLES-52768" || !Bundled();
+	}
+
 	bool ExecRequested()
 	{
 		return s_exec_requested;
@@ -554,7 +556,7 @@ emu.AddVsyncHook(function() pcall(frame) end)
 		std::string log_root = LauncherDirectory;
 		const bool log_emulator = PS4SessionLogs::FullDiagnostics() || access("/data/PPsuperIA2/vm-emulador-log", F_OK) == 0;
 		const bool bundled = Bundled();
-		const bool clean_strike_force = bundled && serial == "SLES-52768";
+		const bool clean_strike_force = !UsesTitleLua(serial);
 		const std::string lua_title_id = serial.empty() ? std::string("SLUS-99999") : serial;
 		const std::string dir = log_emulator ? PrepareTraceDirectory(lua_title_id, log_root) : std::string();
 		if (clean_strike_force)
@@ -579,7 +581,11 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			if (WriteText(lua_path.c_str(), lua))
 				text += std::string("--path-patches=\"") + LuaDirectory + "\"\n";
 			else
+			{
 				ProbeLog("Main emulator: could not write %s\n", lua_path.c_str());
+				message = "No se pudo guardar el menú y los trucos. Comprueba el espacio en /data/PPsuperIA2.";
+				return false;
+			}
 		}
 		text += std::string("--ps2-lang=") + LanguageName() + "\n";
 		// Older installations may already have full diagnostics enabled without the
@@ -604,8 +610,8 @@ emu.AddVsyncHook(function() pcall(frame) end)
 			// Combined package: main() execs the emulator once the launcher has closed.
 			s_exec_requested = true;
 			ProbeLog("Main emulator: %s serial=%s config=%s user=%s cheats=%s -> exec %s\n", image_path.c_str(), serial.c_str(),
-				known ? "yes" : "no", user.empty() ? "no" : "yes", cheat_groups.empty() ? "no" : "yes", BundledEboot);
-			message = "Abriendo " + name + " con PPsuperIA2...";
+				known ? "yes" : "no", user.empty() ? "no" : "yes", clean_strike_force || cheat_groups.empty() ? "no" : "yes", BundledEboot);
+			message = clean_strike_force ? "Strike Force: iniciando sin menú Lua ni trucos." : "Abriendo " + name + " con PPsuperIA2...";
 			return true;
 		}
 		int32_t user_id = 0;
